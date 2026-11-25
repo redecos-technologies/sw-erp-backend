@@ -16,3 +16,18 @@ export const globalRateLimiter = rateLimit({
   },
   statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
 });
+
+export const deviceFlowRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  limit: env.NODE_ENV === 'test' ? 10000 : 30, // Stricter limit for WebAuthn & enrollment abuse
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: () => env.NODE_ENV === 'test',
+  message: {
+    success: false,
+    error: {
+      message: 'Too many authentication or device requests, please try again later.',
+    },
+  },
+  statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
+});

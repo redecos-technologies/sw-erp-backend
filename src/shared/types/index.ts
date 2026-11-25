@@ -1,3 +1,6 @@
+import type { TokenType } from '../constants/devices.js';
+import type { UserRoleId } from '../constants/roles.js';
+
 export interface ApiResponse<T = unknown> {
   success: boolean;
   message?: string;
@@ -26,23 +29,33 @@ export interface PaginatedResponse<T> extends ApiResponse<T[]> {
 
 export interface AuthenticatedUser {
   id: string;
-  email: string;
+  email: string | null;
   companyId: string;
-  role: string;
+  roleId: UserRoleId;
   permissions: string[];
+  deviceId: string;
+}
+
+export interface DeviceFlowActor {
+  userId: string;
+  email: string | null;
+  companyId: string;
+  roleId: UserRoleId;
+  tokenType: TokenType;
+  deviceId: string | null;
 }
 
 export interface TenantContext {
   companyId: string;
   userId: string;
-  role: string;
+  roleId: UserRoleId;
 }
 
 declare global {
-  // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace Express {
     interface Request {
       user?: AuthenticatedUser;
+      deviceFlowActor?: DeviceFlowActor;
       tenant?: TenantContext;
     }
   }

@@ -24,7 +24,7 @@ export function resolveCompany(req: Request, _res: Response, next: NextFunction)
   const tenantContext: TenantContext = {
     companyId: userCompanyId,
     userId: req.user.id,
-    role: req.user.role,
+    roleId: req.user.roleId,
   };
 
   req.tenant = tenantContext;

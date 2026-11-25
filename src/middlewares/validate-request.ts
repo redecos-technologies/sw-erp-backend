@@ -17,7 +17,14 @@ export function validateRequest(schemas: RequestValidationSchema) {
         req.body = await schemas.body.parseAsync(req.body);
       }
       if (schemas.query) {
-        req.query = (await schemas.query.parseAsync(req.query)) as Request['query'];
+        const parsedQuery = (await schemas.query.parseAsync(req.query)) as Request['query'];
+        // Express 5 exposes req.query as a prototype getter; define an own property so validated defaults/coercions apply.
+        Object.defineProperty(req, 'query', {
+          value: parsedQuery,
+          enumerable: true,
+          configurable: true,
+          writable: true,
+        });
       }
       if (schemas.params) {
         req.params = (await schemas.params.parseAsync(req.params)) as Request['params'];

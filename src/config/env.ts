@@ -16,12 +16,14 @@ const envSchema = z.object({
     .min(8)
     .default('super-secret-jwt-key-for-development-only-min-32-chars-long!'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  WEBAUTHN_RP_NAME: z.string().min(1).default('Single Window ERP'),
+  WEBAUTHN_RP_ID: z.string().min(1).default('localhost'),
+  WEBAUTHN_ORIGIN: z.string().url().default('http://localhost:5173'),
 });
 
 const parsed = envSchema.safeParse(process.env);
 
 if (!parsed.success) {
-  // eslint-disable-next-line no-console
   console.error('Invalid environment variables:', parsed.error.format());
   throw new Error('Environment configuration validation failed');
 }

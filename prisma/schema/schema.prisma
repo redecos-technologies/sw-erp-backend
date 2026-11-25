@@ -6,3 +6,168 @@ generator client {
   provider = "prisma-client"
   output   = "../../src/generated/prisma"
 }
+
+// ─────────────────────────────────────────────────────────────
+// companies — RLS enabled, uses id = app.current_company_id
+// ─────────────────────────────────────────────────────────────
+
+model Company {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String
+  slug      String   @unique
+  industry  String?
+  address   String?
+  phone     String?
+  email     String?
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  users              User[]
+  devices            UserDevice[]
+  webAuthnChallenges WebAuthnChallenge[]
+
+  @@map("companies")
+}
+
+// ─────────────────────────────────────────────────────────────
+// users — RLS enabled, uses company_id = app.current_company_id
+//
+// Custom SQL in Stage 1A migration:
+//   - Partial unique indexes with WHERE clauses (incl. WHERE role_id = 1)
+//   - CHECK constraints (chk_users_role_id, chk_users_owner_admin_identifier,
+//                        chk_users_employee_identifier)
+//   - ENABLE / FORCE ROW LEVEL SECURITY + CREATE POLICY statements
+// ─────────────────────────────────────────────────────────────
+
+model User {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  roleId       Int       @map("role_id") @db.SmallInt
+  email        String?
+  username     String?
+  passwordHash String    @map("password_hash")
+  fullName     String    @map("full_name")
+  isActive     Boolean   @default(true) @map("is_active")
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz()
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  devices            UserDevice[]        @relation("UserDevices")
+  approvedDevices    UserDevice[]        @relation("DeviceApprovedBy")
+  rejectedDevices    UserDevice[]        @relation("DeviceRejectedBy")
+  revokedDevices     UserDevice[]        @relation("DeviceRevokedBy")
+  webAuthnChallenges WebAuthnChallenge[]
+
+  @@index([companyId])
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────────────────────
+// user_devices — WebAuthn credentials & Owner approval state (RLS enabled)
+//
+// Custom SQL in Stage 1B devices migration:
+//   - CHECK constraints (chk_user_devices_status, chk_user_devices_counter_non_negative)
+//   - Partial unique index idx_user_devices_one_onboarding_trusted_per_company
+//   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
+// ─────────────────────────────────────────────────────────────
+
+model UserDevice {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId            String    @map("company_id") @db.Uuid
+  userId               String    @map("user_id") @db.Uuid
+  credentialId         String    @unique @map("credential_id")
+  publicKey            Bytes     @map("public_key")
+  counter              BigInt    @default(0) @db.BigInt
+  deviceName           String?   @map("device_name")
+  authenticatorType    String    @map("authenticator_type")
+  credentialBackedUp   Boolean   @default(false) @map("credential_backed_up")
+  transports           String[]  @default([])
+  status               String    @default("PENDING")
+  trustedViaOnboarding Boolean   @default(false) @map("trusted_via_onboarding")
+  approvedBy           String?   @map("approved_by") @db.Uuid
+  approvedAt           DateTime? @map("approved_at") @db.Timestamptz()
+  rejectedBy           String?   @map("rejected_by") @db.Uuid
+  rejectedAt           DateTime? @map("rejected_at") @db.Timestamptz()
+  revokedBy            String?   @map("revoked_by") @db.Uuid
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz()
+  registeredAt         DateTime  @default(now()) @map("registered_at") @db.Timestamptz()
+  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz()
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company  Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user     User    @relation("UserDevices", fields: [userId], references: [id], onDelete: Cascade)
+  approver User?   @relation("DeviceApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
+  rejecter User?   @relation("DeviceRejectedBy", fields: [rejectedBy], references: [id], onDelete: SetNull)
+  revoker  User?   @relation("DeviceRevokedBy", fields: [revokedBy], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, userId, status])
+  @@index([companyId, status])
+  @@map("user_devices")
+}
+
+// ─────────────────────────────────────────────────────────────
+// webauthn_challenges — Single-use short-lived challenges (RLS enabled)
+//
+// Custom SQL in Stage 1B devices migration:
+//   - CHECK constraint (chk_webauthn_challenges_type)
+//   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
+// ─────────────────────────────────────────────────────────────
+
+model WebAuthnChallenge {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId  String    @map("company_id") @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  challenge  String    @unique
+  type       String
+  deviceName String?   @map("device_name")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz()
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz()
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([companyId, userId, type])
+  @@index([expiresAt])
+  @@map("webauthn_challenges")
+}
+
+// ─────────────────────────────────────────────────────────────
+// permissions — global, SELECT-only for sw_erp_app
+// ─────────────────────────────────────────────────────────────
+
+model Permission {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  key         String   @unique
+  description String
+  module      String
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  rolePermissions RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// role_permissions — global, SELECT-only for sw_erp_app
+//
+// Custom SQL in Stage 1A migration:
+//   - CHECK constraint (chk_role_permissions_role_id)
+// ─────────────────────────────────────────────────────────────
+
+model RolePermission {
+  id           String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roleId       Int    @map("role_id") @db.SmallInt
+  permissionId String @map("permission_id") @db.Uuid
+
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId], map: "uq_role_permission")
+  @@index([permissionId])
+  @@map("role_permissions")
+}

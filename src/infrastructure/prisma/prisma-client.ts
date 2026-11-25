@@ -11,6 +11,8 @@ export const pool = new Pool({
   max: databaseConfig.maxConnections,
   idleTimeoutMillis: databaseConfig.idleTimeoutMillis,
   connectionTimeoutMillis: databaseConfig.connectionTimeoutMillis,
+  // Align PostgreSQL session timezone with Prisma @prisma/adapter-pg UTC Date serialization.
+  options: '-c TimeZone=UTC',
 });
 
 pool.on('error', (err) => {
