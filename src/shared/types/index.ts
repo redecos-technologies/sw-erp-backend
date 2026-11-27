@@ -34,6 +34,7 @@ export interface AuthenticatedUser {
   roleId: UserRoleId;
   permissions: string[];
   deviceId: string;
+  sessionId: string;
 }
 
 export interface DeviceFlowActor {
@@ -43,6 +44,7 @@ export interface DeviceFlowActor {
   roleId: UserRoleId;
   tokenType: TokenType;
   deviceId: string | null;
+  sessionId: string | null;
 }
 
 export interface TenantContext {

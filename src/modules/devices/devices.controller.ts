@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { setAuthSessionCookies } from '../../infrastructure/auth/cookies.js';
 import { DEVICE_STATUS } from '../../shared/constants/devices.js';
 import { UnauthorizedError } from '../../shared/errors/index.js';
 import { sendCreated, sendSuccess } from '../../shared/utils/index.js';
@@ -58,12 +59,19 @@ export async function verifyRegistrationHandler(
   try {
     const actor = getRequiredDeviceActor(req);
     const input = req.body as RegistrationVerifyInput;
-    const result = await devicesService.verifyRegistrationForActor(actor, input);
+    const result = await devicesService.verifyRegistrationForActor(actor, input, {
+      userAgent: req.get('user-agent')?.slice(0, 512) ?? null,
+      ipAddress: req.ip ?? null,
+    });
+    const { rawRefreshToken, ...responsePayload } = result;
+    if (rawRefreshToken) {
+      setAuthSessionCookies(res, rawRefreshToken);
+    }
     const message =
       result.status === DEVICE_STATUS.APPROVED
         ? 'Initial Owner device verified and trusted'
         : 'Device registered and awaiting Owner approval';
-    sendCreated(res, result, message);
+    sendCreated(res, responsePayload, message);
   } catch (error) {
     next(error);
   }
@@ -91,8 +99,13 @@ export async function verifyAuthenticationHandler(
   try {
     const actor = getRequiredDeviceActor(req);
     const input = req.body as AuthenticationVerifyInput;
-    const result = await devicesService.verifyAuthenticationForActor(actor, input);
-    sendSuccess(res, result, 'Device authenticated successfully');
+    const result = await devicesService.verifyAuthenticationForActor(actor, input, {
+      userAgent: req.get('user-agent')?.slice(0, 512) ?? null,
+      ipAddress: req.ip ?? null,
+    });
+    const { rawRefreshToken, ...responsePayload } = result;
+    setAuthSessionCookies(res, rawRefreshToken);
+    sendSuccess(res, responsePayload, 'Device authenticated successfully');
   } catch (error) {
     next(error);
   }

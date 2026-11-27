@@ -306,6 +306,8 @@ describe('Stage 1A — Owner Lifecycle Guards & Ownership Transfer', () => {
         const tx = {
           $queryRaw: vi.fn().mockResolvedValue([{ id: companyId }]),
           user: { findFirst, update },
+          userSession: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+          refreshToken: { updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
         } as unknown as Prisma.TransactionClient;
         return cb(tx);
       },
@@ -459,7 +461,9 @@ describe('Stage 1A & Device Auth — Auth Service & Security Middlewares', () =>
     );
     expect(nextMock).toHaveBeenCalledWith(expect.any(UnauthorizedError));
 
-    // Normal ERP JWT with APPROVED device passes cleanly
+    const sessionId = randomUUID();
+
+    // Normal ERP JWT with APPROVED device + ACTIVE session passes cleanly
     const token = signErpAccessToken({
       sub: userId,
       companyId,
@@ -467,22 +471,25 @@ describe('Stage 1A & Device Auth — Auth Service & Security Middlewares', () =>
       roleId: USER_ROLES.QC,
       permissions: ['qc:inspect'],
       deviceId,
+      sessionId,
     });
 
     hoistedMocks.executeTenantTransaction.mockImplementation(
       async (_cid: string, cb: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
         const tx = {
-          userDevice: {
-            findFirst: vi.fn().mockResolvedValue({
-              id: deviceId,
-              status: DEVICE_STATUS.APPROVED,
-              user: { isActive: true, roleId: USER_ROLES.QC },
-              company: { isActive: true },
-            }),
-          },
-        } as unknown as Prisma.TransactionClient;
-        return cb(tx);
-      },
+            userSession: {
+              findFirst: vi.fn().mockResolvedValue({
+                id: sessionId,
+                status: 'ACTIVE',
+                expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                user: { isActive: true, roleId: USER_ROLES.QC },
+                company: { isActive: true },
+                device: { status: DEVICE_STATUS.APPROVED },
+              }),
+            },
+          } as unknown as Prisma.TransactionClient;
+          return cb(tx);
+        },
     );
 
     const req = {
@@ -500,6 +507,7 @@ describe('Stage 1A & Device Auth — Auth Service & Security Middlewares', () =>
       roleId: USER_ROLES.QC,
       permissions: ['qc:inspect'],
       deviceId,
+      sessionId,
     });
 
     const guard = authorize([USER_ROLES.OWNER, USER_ROLES.ADMIN]);
@@ -525,43 +533,47 @@ describe('Stage 1A & Device Auth — Auth Service & Security Middlewares', () =>
     hoistedMocks.executeTenantTransaction.mockImplementationOnce(
       async (_cid: string, cb: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
         const tx = {
-          userDevice: {
-            findFirst: vi.fn().mockResolvedValue({
-              id: deviceId,
-              status: DEVICE_STATUS.REVOKED,
-              user: { isActive: true, roleId: USER_ROLES.QC },
-              company: { isActive: true },
-            }),
-          },
-        } as unknown as Prisma.TransactionClient;
-        return cb(tx);
-      },
+            userSession: {
+              findFirst: vi.fn().mockResolvedValue({
+                id: sessionId,
+                status: 'ACTIVE',
+                expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                user: { isActive: true, roleId: USER_ROLES.QC },
+                company: { isActive: true },
+                device: { status: DEVICE_STATUS.REVOKED },
+              }),
+            },
+          } as unknown as Prisma.TransactionClient;
+          return cb(tx);
+        },
     );
 
-      await expect(
-        validateApprovedDeviceSession(companyId, userId, deviceId, USER_ROLES.QC),
-      ).rejects.toThrow(UnauthorizedError);
+    await expect(
+      validateApprovedDeviceSession(companyId, userId, deviceId, USER_ROLES.QC, sessionId),
+    ).rejects.toThrow(UnauthorizedError);
 
     // Stale JWT after role change / ownership transfer MUST be rejected
     clearDeviceSessionCache();
     hoistedMocks.executeTenantTransaction.mockImplementationOnce(
       async (_cid: string, cb: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
         const tx = {
-          userDevice: {
-            findFirst: vi.fn().mockResolvedValue({
-              id: deviceId,
-              status: DEVICE_STATUS.APPROVED,
-              user: { isActive: true, roleId: USER_ROLES.ADMIN },
-              company: { isActive: true },
-            }),
-          },
-        } as unknown as Prisma.TransactionClient;
-        return cb(tx);
-      },
+            userSession: {
+              findFirst: vi.fn().mockResolvedValue({
+                id: sessionId,
+                status: 'ACTIVE',
+                expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+                user: { isActive: true, roleId: USER_ROLES.ADMIN },
+                company: { isActive: true },
+                device: { status: DEVICE_STATUS.APPROVED },
+              }),
+            },
+          } as unknown as Prisma.TransactionClient;
+          return cb(tx);
+        },
     );
 
     await expect(
-      validateApprovedDeviceSession(companyId, userId, deviceId, USER_ROLES.OWNER),
+      validateApprovedDeviceSession(companyId, userId, deviceId, USER_ROLES.OWNER, sessionId),
     ).rejects.toThrow(UnauthorizedError);
   });
 });

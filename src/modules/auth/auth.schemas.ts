@@ -37,7 +37,15 @@ export const usernameLoginBodySchema = z
 
 export const loginBodySchema = z.union([emailLoginBodySchema, usernameLoginBodySchema]);
 
+export const changePasswordBodySchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    newPassword: z.string().min(8).max(128),
+  })
+  .strict();
+
 export type RegisterCompanyInput = z.infer<typeof registerCompanyBodySchema>;
 export type EmailLoginInput = z.infer<typeof emailLoginBodySchema>;
 export type UsernameLoginInput = z.infer<typeof usernameLoginBodySchema>;
 export type LoginInput = z.infer<typeof loginBodySchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordBodySchema>;

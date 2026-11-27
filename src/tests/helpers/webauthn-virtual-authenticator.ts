@@ -34,7 +34,7 @@ export class VirtualPlatformAuthenticator {
     const yBytes = Buffer.from(jwk.y, 'base64url');
 
     // COSE EC2 ES256 key map per RFC 8152 & WebAuthn spec
-    type CborValue = Parameters<typeof isoCBOR.encode>[0];
+      type CborValue = Parameters < typeof isoCBOR.encode > [0];
     const coseMap = new Map<number, CborValue>([
       [1, 2], // kty: EC2
       [3, -7], // alg: ES256
@@ -73,11 +73,11 @@ export class VirtualPlatformAuthenticator {
 
     type CborValue = Parameters<typeof isoCBOR.encode>[0];
     const attObj = isoCBOR.encode(
-      new Map<string, CborValue>([
-        ['fmt', 'none'],
-        ['attStmt', new Map<string, CborValue>()],
-        ['authData', new Uint8Array(authData)],
-      ]),
+        new Map<string, CborValue>([
+          ['fmt', 'none'],
+          ['attStmt', new Map<string, CborValue>()],
+          ['authData', new Uint8Array(authData)],
+        ]),
     );
 
     const clientDataJSON = Buffer.from(

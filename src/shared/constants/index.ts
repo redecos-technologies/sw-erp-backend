@@ -31,10 +31,13 @@ export {
 
 export {
   DEVICE_STATUS,
+  SESSION_STATUS,
   TOKEN_TYPE,
   WEBAUTHN_CHALLENGE_TYPE,
   isDeviceStatus,
+  isSessionStatus,
   type DeviceStatus,
+  type SessionStatus,
   type TokenType,
   type WebAuthnChallengeType,
 } from './devices.js';

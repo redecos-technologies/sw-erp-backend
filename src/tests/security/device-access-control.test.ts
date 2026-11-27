@@ -136,6 +136,14 @@ describe('WebAuthn Device Access Control — Comprehensive Live Security Suite',
           await migratorPool.query('BEGIN');
           await migratorPool.query("SELECT set_config('app.current_company_id', $1, true)", [cid]);
           await migratorPool.query(
+            'DELETE FROM public.refresh_tokens WHERE company_id = $1::uuid',
+            [cid],
+          );
+          await migratorPool.query(
+            'DELETE FROM public.user_sessions WHERE company_id = $1::uuid',
+            [cid],
+          );
+          await migratorPool.query(
             'DELETE FROM public.webauthn_challenges WHERE company_id = $1::uuid',
             [cid],
           );
@@ -285,6 +293,7 @@ describe('WebAuthn Device Access Control — Comprehensive Live Security Suite',
       roleId: USER_ROLES.OWNER,
       tokenType: TOKEN_TYPE.DEVICE_ENROLLMENT,
       deviceId: null,
+      sessionId: null,
     } as const;
 
     const [resA, resB] = await Promise.all([

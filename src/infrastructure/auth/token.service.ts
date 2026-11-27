@@ -1,3 +1,4 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { z } from 'zod';
 import { env } from '../../config/env.js';
@@ -14,6 +15,7 @@ const erpAccessClaimsSchema = z.object({
   sub: uuidSchema,
   companyId: uuidSchema,
   deviceId: uuidSchema,
+  sessionId: uuidSchema,
   roleId: z.number().int().refine(isUserRoleId, {
     message: 'Invalid system role identifier in token',
   }),
@@ -30,6 +32,7 @@ const restrictedTokenClaimsSchema = z.object({
   sub: uuidSchema,
   companyId: uuidSchema,
   deviceId: uuidSchema.optional(),
+  sessionId: uuidSchema.optional(),
   roleId: z.number().int().refine(isUserRoleId, {
     message: 'Invalid system role identifier in token',
   }),
@@ -40,6 +43,7 @@ export interface VerifiedErpAccessClaims {
   sub: string;
   companyId: string;
   deviceId: string;
+  sessionId: string;
   roleId: UserRoleId;
   email: string | null;
   permissions: string[];
@@ -50,6 +54,7 @@ export interface VerifiedDeviceFlowClaims {
   sub: string;
   companyId: string;
   deviceId: string | null;
+  sessionId: string | null;
   roleId: UserRoleId;
   email: string | null;
 }
@@ -61,6 +66,7 @@ export function signErpAccessToken(payload: {
   roleId: UserRoleId;
   permissions: string[];
   deviceId: string;
+  sessionId: string;
 }): string {
   return jwt.sign(
     {
@@ -71,6 +77,7 @@ export function signErpAccessToken(payload: {
     {
       algorithm: 'HS256',
       expiresIn: ACCESS_TOKEN_TTL,
+      jwtid: randomUUID(),
     },
   );
 }
@@ -113,6 +120,47 @@ export function signDeviceAuthToken(payload: {
   );
 }
 
+/**
+ * Generates an opaque CSPRNG refresh token prefixed with the company UUID so
+ * PostgreSQL FORCE RLS tenant transactions can scope token lookup strictly
+ * before validating the 384-bit secret via SHA-256 hash comparison.
+ */
+export function generateOpaqueRefreshToken(companyId: string): {
+  rawToken: string;
+  tokenHash: string;
+} {
+  const validCompanyId = uuidSchema.parse(companyId);
+  const secret = randomBytes(48).toString('base64url');
+  const rawToken = `${validCompanyId}.${secret}`;
+  return {
+    rawToken,
+    tokenHash: hashRefreshToken(rawToken),
+  };
+}
+
+export function hashRefreshToken(rawToken: string): string {
+  return createHash('sha256').update(rawToken).digest('hex');
+}
+
+export function parseRefreshTokenCompanyId(rawToken: string): string {
+  const parts = rawToken.split('.');
+  if (parts.length !== 2) {
+    throw new UnauthorizedError('Invalid or malformed refresh token');
+  }
+
+  const [companyPart, secretPart] = parts;
+  const parsedCompany = uuidSchema.safeParse(companyPart);
+  if (!parsedCompany.success || !secretPart || secretPart.length < 32) {
+    throw new UnauthorizedError('Invalid or malformed refresh token');
+  }
+
+  return parsedCompany.data;
+}
+
+export function generateCsrfToken(): string {
+  return randomBytes(32).toString('base64url');
+}
+
 function decodeJwt(token: string): string | jwt.JwtPayload {
   try {
     return jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] });
@@ -134,6 +182,7 @@ export function verifyErpAccessToken(token: string): VerifiedErpAccessClaims {
     sub: parsed.data.sub,
     companyId: parsed.data.companyId,
     deviceId: parsed.data.deviceId,
+    sessionId: parsed.data.sessionId,
     roleId: assertUserRoleId(parsed.data.roleId),
     email: parsed.data.email ?? null,
     permissions: parsed.data.permissions,
@@ -155,6 +204,7 @@ export function verifyDeviceFlowToken(
     sub: parsed.data.sub,
     companyId: parsed.data.companyId,
     deviceId: parsed.data.deviceId ?? null,
+    sessionId: parsed.data.sessionId ?? null,
     roleId: assertUserRoleId(parsed.data.roleId),
     email: parsed.data.email ?? null,
   };

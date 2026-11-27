@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../shared/errors/index.js';
 
 /**
  * Middleware for restricted WebAuthn device enrollment & authentication routes.
- * Enforces allowed tokenType and active user/company state without issuing ERP access.
+ * Enforces allowed tokenType and active session/device/user/company state.
  */
 export function authenticateDeviceFlow(allowedTypes: readonly TokenType[]) {
   return async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
@@ -28,31 +28,33 @@ export function authenticateDeviceFlow(allowedTypes: readonly TokenType[]) {
       const claims = verifyDeviceFlowToken(token, allowedTypes);
 
       if (claims.tokenType === TOKEN_TYPE.ERP_ACCESS) {
-        if (!claims.deviceId) {
-          throw new UnauthorizedError('ERP session token is missing device binding');
+          if (!claims.deviceId || !claims.sessionId) {
+            throw new UnauthorizedError('ERP session token is missing device or session binding');
+          }
+          await validateApprovedDeviceSession(
+            claims.companyId,
+            claims.sub,
+            claims.deviceId,
+            claims.roleId,
+            claims.sessionId,
+          );
+        } else {
+          await validateActiveDeviceFlowActor(claims.companyId, claims.sub);
         }
-        await validateApprovedDeviceSession(
-          claims.companyId,
-          claims.sub,
-          claims.deviceId,
-          claims.roleId,
-        );
-      } else {
-        await validateActiveDeviceFlowActor(claims.companyId, claims.sub);
+
+        req.deviceFlowActor = {
+          userId: claims.sub,
+          email: claims.email,
+          companyId: claims.companyId,
+          roleId: claims.roleId,
+          tokenType: claims.tokenType,
+          deviceId: claims.deviceId,
+          sessionId: claims.sessionId,
+        };
+
+        next();
+      } catch (error) {
+        next(error);
       }
-
-      req.deviceFlowActor = {
-        userId: claims.sub,
-        email: claims.email,
-        companyId: claims.companyId,
-        roleId: claims.roleId,
-        tokenType: claims.tokenType,
-        deviceId: claims.deviceId,
-      };
-
-      next();
-    } catch (error) {
-      next(error);
-    }
-  };
-}
+    };
+  }

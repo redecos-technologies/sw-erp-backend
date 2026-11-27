@@ -5,10 +5,12 @@ import type {
 } from '@simplewebauthn/server';
 import argon2 from 'argon2';
 import { logger } from '../../config/logger.js';
+import { invalidateDeviceSessionCacheByUser } from '../../infrastructure/auth/device-session-cache.js';
 import {
   signDeviceAuthToken,
   signEnrollmentToken,
 } from '../../infrastructure/auth/token.service.js';
+import { getRequiredTenantContext } from '../../infrastructure/context/request-context.js';
 import { isUniqueConstraintError } from '../../infrastructure/prisma/prisma-errors.js';
 import {
   executeCompanyOnboardingTransaction,
@@ -16,16 +18,25 @@ import {
   lookupUserByUsernameForAuth,
   type AuthLookupRow,
 } from '../../infrastructure/prisma/system-operations.js';
-import { executeTenantTransaction } from '../../infrastructure/prisma/tenant-transaction.js';
+import {
+  executeTenantTransaction,
+  withTenantTransaction,
+} from '../../infrastructure/prisma/tenant-transaction.js';
 import { DEVICE_STATUS } from '../../shared/constants/devices.js';
 import { assertUserRoleId, USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
-import { ConflictError, ForbiddenError, UnauthorizedError } from '../../shared/errors/index.js';
+import {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  UnauthorizedError,
+} from '../../shared/errors/index.js';
 import {
   issueAuthenticationOptionsInTx,
   issueRegistrationOptionsInTx,
 } from '../devices/devices.challenges.js';
 import { findUserDevicesForLogin } from '../devices/devices.repository.js';
-import type { LoginInput, RegisterCompanyInput } from './auth.schemas.js';
+import { revokeSessionsByUserInTx } from '../sessions/sessions.repository.js';
+import type { ChangePasswordInput, LoginInput, RegisterCompanyInput } from './auth.schemas.js';
 
 let dummyHashPromise: Promise<string> | undefined;
 
@@ -60,19 +71,19 @@ export interface RegisterCompanyResult {
 
 export type LoginResult =
   | {
-      status: 'DEVICE_REGISTRATION_REQUIRED';
-      enrollmentToken: string;
-      registrationOptions: PublicKeyCredentialCreationOptionsJSON;
-      expiresAt: Date;
-      user: AuthUserSummary;
-    }
+    status: 'DEVICE_REGISTRATION_REQUIRED';
+    enrollmentToken: string;
+    registrationOptions: PublicKeyCredentialCreationOptionsJSON;
+    expiresAt: Date;
+    user: AuthUserSummary;
+  }
   | {
-      status: 'WEBAUTHN_REQUIRED';
-      authChallengeToken: string;
-      authenticationOptions: PublicKeyCredentialRequestOptionsJSON;
-      expiresAt: Date;
-      user: AuthUserSummary;
-    };
+    status: 'WEBAUTHN_REQUIRED';
+    authChallengeToken: string;
+    authenticationOptions: PublicKeyCredentialRequestOptionsJSON;
+    expiresAt: Date;
+    user: AuthUserSummary;
+  };
 
 export interface VerifiedPasswordIdentity {
   userId: string;
@@ -317,4 +328,54 @@ export async function login(input: LoginInput): Promise<LoginResult> {
       },
     };
   });
+}
+
+export async function changePassword(input: ChangePasswordInput): Promise<{ changed: true }> {
+  const actor = getRequiredTenantContext();
+
+  if (input.currentPassword === input.newPassword) {
+    throw new BadRequestError('New password must be different from your current password.');
+  }
+
+  await withTenantTransaction(async (tx) => {
+    const user = await tx.user.findFirst({
+      where: {
+        id: actor.userId,
+        companyId: actor.companyId,
+      },
+      select: {
+        id: true,
+        passwordHash: true,
+        isActive: true,
+      },
+    });
+
+    if (!user || !user.isActive) {
+      throw new UnauthorizedError('Active user account not found.');
+    }
+
+    const valid = await argon2.verify(user.passwordHash, input.currentPassword);
+    if (!valid) {
+      throw new UnauthorizedError('Current password is incorrect.');
+    }
+
+    const nextPasswordHash = await argon2.hash(input.newPassword, { type: argon2.argon2id });
+    await tx.user.update({
+      where: { id: user.id },
+      data: { passwordHash: nextPasswordHash },
+    });
+
+    await revokeSessionsByUserInTx(tx, actor.companyId, user.id, 'PASSWORD_CHANGED');
+  });
+
+  invalidateDeviceSessionCacheByUser(actor.companyId, actor.userId);
+  logger.info(
+    {
+      companyId: actor.companyId,
+      userId: actor.userId,
+    },
+    'User password updated; all active sessions invalidated',
+  );
+
+  return { changed: true };
 }

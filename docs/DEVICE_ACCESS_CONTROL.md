@@ -190,7 +190,7 @@
     }
   }
   ```
-- **Response (`200 OK`)**: `{ accessToken, deviceId, user: { id, fullName, roleId } }`.
+- **Response (`200 OK`)**: `{ accessToken, expiresIn, sessionId, deviceId, user: { id, fullName, roleId } }`, plus `Set-Cookie` headers for `sw_erp_refresh_token` (`HttpOnly`, `SameSite`, `Path=/api/v1/auth`) and `sw_erp_csrf_token` (`SameSite`, `Path=/`).
 - **Errors**: `401` (invalid/expired/reused challenge, tampered signature, unregistered credential), `403` (`DEVICE_PENDING_APPROVAL`, `DEVICE_REJECTED`, `DEVICE_REVOKED`, deactivated user, suspended company).
 
 ### 4.6 Owner-Only Device Management (`roleId = 1` Required)
@@ -203,7 +203,22 @@ All endpoints below require `Authorization: Bearer <ownerAccessToken>` from an `
 | `GET {{baseUrl}}/devices/:id` | View single company device | `:id` (UUID) | `200 OK` / `404` if other company |
 | `PATCH {{baseUrl}}/devices/:id/approve` | Approve a `PENDING` device | `:id` (UUID) | `200 OK` (`409` if already approved) |
 | `PATCH {{baseUrl}}/devices/:id/reject` | Reject a `PENDING` device | `:id` (UUID) | `200 OK` (`409` if already rejected) |
-| `PATCH {{baseUrl}}/devices/:id/revoke` | Revoke an `APPROVED` or `PENDING` device & immediately invalidate active JWT cache | `:id` (UUID) | `200 OK` (`409` if already revoked) |
+| `PATCH {{baseUrl}}/devices/:id/revoke` | Revoke an `APPROVED` or `PENDING` device, revoke all device `user_sessions` + `refresh_tokens`, and invalidate JWT cache | `:id` (UUID) | `200 OK` (`409` if already revoked) |
+
+### 4.7 Stage 1C Session Management & Rotating Refresh Tokens
+Issued only after WebAuthn verification succeeds (initial Owner onboarding or `/devices/authenticate/verify`):
+
+- **Cookies & CSRF**:
+  - `sw_erp_refresh_token` (`HttpOnly`, `SameSite`, `Secure` in production/HTTPS, `Path=/api/v1/auth`) carries an opaque `<companyId>.<secret>` token whose 64-char SHA-256 hash (`token_hash`) is stored in `refresh_tokens`. Raw refresh tokens are never returned in JSON bodies.
+  - `sw_erp_csrf_token` (`HttpOnly: false`, `Path=/`) must be echoed in the `X-CSRF-Token` request header alongside allowed `Origin`/`Referer` headers on cookie-authenticated `POST` endpoints.
+- **Session Lifecycle Endpoints**:
+  - `POST /api/v1/auth/refresh`: Atomic `FOR UPDATE` refresh-token rotation; detects replay of used/revoked tokens (`TOKEN_REUSE_DETECTED`) and immediately revokes the entire session family.
+  - `POST /api/v1/auth/logout`: Revokes the current session (via Bearer `erp_access` or CSRF-protected refresh cookie) and clears session cookies.
+  - `POST /api/v1/auth/logout-all`: Requires `erp_access` JWT; revokes all active sessions for the current user across all devices.
+  - `POST /api/v1/auth/change-password`: Requires `erp_access` JWT + `{ currentPassword, newPassword }`; updates Argon2id hash and revokes all active user sessions.
+  - `GET /api/v1/sessions`: Lists the current user's active sessions (`isCurrent` flag and device metadata).
+  - `DELETE /api/v1/sessions/:id`: Revokes a specific active session belonging to the current user (`404` for other users or tenants).
+- **Automatic Invalidation**: Device revocation/rejection, user deactivation/deletion, role updates, password changes, and ownership transfers immediately revoke affected PostgreSQL `user_sessions` + `refresh_tokens` and purge the in-memory session cache.
 
 ---
 

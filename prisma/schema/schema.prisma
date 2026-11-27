@@ -26,6 +26,8 @@ model Company {
   users              User[]
   devices            UserDevice[]
   webAuthnChallenges WebAuthnChallenge[]
+  sessions           UserSession[]
+  refreshTokens      RefreshToken[]
 
   @@map("companies")
 }
@@ -59,6 +61,8 @@ model User {
   rejectedDevices    UserDevice[]        @relation("DeviceRejectedBy")
   revokedDevices     UserDevice[]        @relation("DeviceRevokedBy")
   webAuthnChallenges WebAuthnChallenge[]
+  sessions           UserSession[]
+  refreshTokens      RefreshToken[]
 
   @@index([companyId])
   @@map("users")
@@ -102,11 +106,72 @@ model UserDevice {
   approver User?   @relation("DeviceApprovedBy", fields: [approvedBy], references: [id], onDelete: SetNull)
   rejecter User?   @relation("DeviceRejectedBy", fields: [rejectedBy], references: [id], onDelete: SetNull)
   revoker  User?   @relation("DeviceRevokedBy", fields: [revokedBy], references: [id], onDelete: SetNull)
+  sessions UserSession[]
 
   @@index([companyId])
   @@index([companyId, userId, status])
   @@index([companyId, status])
   @@map("user_devices")
+}
+
+// ─────────────────────────────────────────────────────────────
+// user_sessions — Authenticated ERP sessions bound to approved devices (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model UserSession {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String    @map("company_id") @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  deviceId       String    @map("device_id") @db.Uuid
+  status         String    @default("ACTIVE")
+  revokedReason  String?   @map("revoked_reason")
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz()
+  userAgent      String?   @map("user_agent")
+  ipAddress      String?   @map("ip_address")
+  lastActivityAt DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz()
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz()
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company       Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  device        UserDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  refreshTokens RefreshToken[]
+
+  @@index([companyId])
+  @@index([companyId, userId, status])
+  @@index([companyId, deviceId, status])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// refresh_tokens — Hashed rotating refresh tokens (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model RefreshToken {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String    @map("company_id") @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  sessionId    String    @map("session_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz()
+  usedAt       DateTime? @map("used_at") @db.Timestamptz()
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz()
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session    UserSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  replacedBy RefreshToken?  @relation("RefreshTokenRotation", fields: [replacedById], references: [id], onDelete: SetNull)
+  replaces   RefreshToken[] @relation("RefreshTokenRotation")
+
+  @@index([companyId])
+  @@index([sessionId])
+  @@index([companyId, userId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }
 
 // ─────────────────────────────────────────────────────────────

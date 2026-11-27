@@ -6,7 +6,7 @@ import { UnauthorizedError } from '../shared/errors/index.js';
 /**
  * Authenticates incoming requests via signed ERP access JWTs (`tokenType = 'erp_access'`).
  * Rejects restricted enrollment/challenge tokens and verifies that the bound device
- * remains APPROVED (revoked/rejected/pending devices invalidate existing JWTs).
+ * and session remain active/APPROVED.
  */
 export async function authenticate(
   req: Request,
@@ -31,6 +31,7 @@ export async function authenticate(
       claims.sub,
       claims.deviceId,
       claims.roleId,
+      claims.sessionId,
     );
 
     req.user = {
@@ -40,6 +41,7 @@ export async function authenticate(
       roleId: claims.roleId,
       permissions: claims.permissions,
       deviceId: claims.deviceId,
+      sessionId: claims.sessionId,
     };
 
     next();

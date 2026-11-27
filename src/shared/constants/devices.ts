@@ -29,3 +29,16 @@ export const TOKEN_TYPE = {
 } as const;
 
 export type TokenType = (typeof TOKEN_TYPE)[keyof typeof TOKEN_TYPE];
+
+export const SESSION_STATUS = {
+  ACTIVE: 'ACTIVE',
+  REVOKED: 'REVOKED',
+} as const;
+
+export type SessionStatus = (typeof SESSION_STATUS)[keyof typeof SESSION_STATUS];
+
+const VALID_SESSION_STATUSES: ReadonlySet<string> = new Set(Object.values(SESSION_STATUS));
+
+export function isSessionStatus(value: string): value is SessionStatus {
+  return VALID_SESSION_STATUSES.has(value);
+}

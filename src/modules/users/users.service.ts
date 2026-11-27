@@ -17,6 +17,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../shared/errors/index.js';
+import { revokeSessionsByUserInTx } from '../sessions/sessions.repository.js';
 import {
   createUserInCompany,
   findActiveOwnerInCompany,
@@ -198,237 +199,245 @@ export async function deactivateUser(targetUserId: string): Promise<UserPublicRe
       throw new ForbiddenError('Admin accounts can only be deactivated by the company owner.');
     }
 
-    return tx.user.update({
-      where: { id: target.id },
-      data: { isActive: false },
-      select: userPublicSelect,
+      const deactivated = await tx.user.update({
+        where: { id: target.id },
+        data: { isActive: false },
+        select: userPublicSelect,
+      });
+      await revokeSessionsByUserInTx(tx, actor.companyId, target.id, 'USER_DEACTIVATED');
+      return deactivated;
     });
-  });
 
-  invalidateDeviceSessionCacheByUser(actor.companyId, targetUserId);
-  return updated;
-}
-
-export async function deleteUser(targetUserId: string): Promise<void> {
-  const actor = getRequiredTenantContext();
-  assertManagerActor(actor.roleId);
-
-  await withTenantTransaction(async (tx) => {
-    const locked = await lockActiveCompanyRow(tx, actor.companyId);
-    if (!locked) {
-      throw new NotFoundError('Active company not found.');
-    }
-
-    await guardOwnerDeletion(actor.companyId, targetUserId, tx);
-
-    const target = await findUserByIdInCompany(tx, actor.companyId, targetUserId);
-    if (!target) {
-      throw new NotFoundError('User not found in this company.');
-    }
-
-    if (actor.roleId === USER_ROLES.ADMIN && target.roleId === USER_ROLES.ADMIN) {
-      throw new ForbiddenError('Admin accounts can only be deleted by the company owner.');
-    }
-
-    await tx.user.delete({ where: { id: target.id } });
-  });
-
-  invalidateDeviceSessionCacheByUser(actor.companyId, targetUserId);
-}
-
-export async function updateUserRole(
-  targetUserId: string,
-  input: UpdateUserRoleInput,
-): Promise<UserPublicRecord> {
-  const actor = getRequiredTenantContext();
-  assertManagerActor(actor.roleId);
-
-  if (input.roleId === USER_ROLES.OWNER) {
-    throw new ForbiddenError(
-      'Cannot assign the owner role directly. Use the ownership transfer workflow.',
-    );
+    invalidateDeviceSessionCacheByUser(actor.companyId, targetUserId);
+    return updated;
   }
 
-  try {
-    return await withTenantTransaction(async (tx) => {
+export async function deleteUser(targetUserId: string): Promise<void> {
+    const actor = getRequiredTenantContext();
+    assertManagerActor(actor.roleId);
+
+    await withTenantTransaction(async (tx) => {
       const locked = await lockActiveCompanyRow(tx, actor.companyId);
       if (!locked) {
         throw new NotFoundError('Active company not found.');
       }
 
-      await guardOwnerRoleChange(actor.companyId, targetUserId, tx);
+      await guardOwnerDeletion(actor.companyId, targetUserId, tx);
 
       const target = await findUserByIdInCompany(tx, actor.companyId, targetUserId);
       if (!target) {
         throw new NotFoundError('User not found in this company.');
       }
 
-      if (actor.roleId === USER_ROLES.ADMIN) {
-        if (target.roleId === USER_ROLES.ADMIN || input.roleId === USER_ROLES.ADMIN) {
-          throw new ForbiddenError('Only the company owner can modify Admin role assignments.');
-        }
+      if (actor.roleId === USER_ROLES.ADMIN && target.roleId === USER_ROLES.ADMIN) {
+        throw new ForbiddenError('Admin accounts can only be deleted by the company owner.');
       }
 
-      const targetWillBeAdmin = input.roleId === USER_ROLES.ADMIN;
-      if (targetWillBeAdmin) {
-        const nextEmail = input.email ?? target.email;
-        if (!nextEmail) {
-          throw new BadRequestError('Email is required when assigning the Admin role.');
-        }
-        return tx.user.update({
-          where: { id: target.id },
-          data: {
-            roleId: USER_ROLES.ADMIN,
-            email: nextEmail,
-            username: null,
-          },
-          select: userPublicSelect,
-        });
-      }
-
-      const nextUsername = input.username ?? target.username;
-      if (!nextUsername) {
-        throw new BadRequestError('Username is required when assigning an employee role.');
-      }
-      const updated = await tx.user.update({
-        where: { id: target.id },
-        data: {
-          roleId: input.roleId,
-          email: null,
-          username: nextUsername,
-        },
-        select: userPublicSelect,
-      });
-
-      return updated;
+      await tx.user.delete({ where: { id: target.id } });
     });
-  } catch (error) {
-    mapUserConflictError(error);
-  } finally {
+
     invalidateDeviceSessionCacheByUser(actor.companyId, targetUserId);
   }
-}
 
-/**
- * Transfers company ownership atomically from the current active Owner (role_id = 1)
- * to an active employee (role_id 3–6) in the same verified company context.
- */
-export async function transferOwnership(
-  newOwnerId: string,
-  newOwnerEmail: string,
-): Promise<{ previousOwnerId: string; newOwnerId: string; roleId: UserRoleId }> {
-  const actor = getRequiredTenantContext();
-  const { companyId, userId: actorUserId, roleId: actorRoleId } = actor;
+  export async function updateUserRole(
+    targetUserId: string,
+    input: UpdateUserRoleInput,
+  ): Promise<UserPublicRecord> {
+    const actor = getRequiredTenantContext();
+    assertManagerActor(actor.roleId);
 
-  if (actorRoleId !== USER_ROLES.OWNER) {
-    throw new ForbiddenError(
-      'Only the current active company owner can initiate an ownership transfer.',
-    );
+    if (input.roleId === USER_ROLES.OWNER) {
+      throw new ForbiddenError(
+        'Cannot assign the owner role directly. Use the ownership transfer workflow.',
+      );
+    }
+
+    try {
+      return await withTenantTransaction(async (tx) => {
+        const locked = await lockActiveCompanyRow(tx, actor.companyId);
+        if (!locked) {
+          throw new NotFoundError('Active company not found.');
+        }
+
+        await guardOwnerRoleChange(actor.companyId, targetUserId, tx);
+
+        const target = await findUserByIdInCompany(tx, actor.companyId, targetUserId);
+        if (!target) {
+          throw new NotFoundError('User not found in this company.');
+        }
+
+        if (actor.roleId === USER_ROLES.ADMIN) {
+          if (target.roleId === USER_ROLES.ADMIN || input.roleId === USER_ROLES.ADMIN) {
+            throw new ForbiddenError('Only the company owner can modify Admin role assignments.');
+          }
+        }
+
+        const targetWillBeAdmin = input.roleId === USER_ROLES.ADMIN;
+        const nextData = targetWillBeAdmin
+          ? (() => {
+            const nextEmail = input.email ?? target.email;
+            if (!nextEmail) {
+              throw new BadRequestError('Email is required when assigning the Admin role.');
+            }
+            return {
+              roleId: USER_ROLES.ADMIN,
+              email: nextEmail,
+              username: null,
+            };
+          })()
+          : (() => {
+            const nextUsername = input.username ?? target.username;
+            if (!nextUsername) {
+              throw new BadRequestError('Username is required when assigning an employee role.');
+            }
+            return {
+              roleId: input.roleId,
+              email: null,
+              username: nextUsername,
+            };
+          })();
+
+        const updated = await tx.user.update({
+          where: { id: target.id },
+          data: nextData,
+          select: userPublicSelect,
+        });
+
+        await revokeSessionsByUserInTx(tx, actor.companyId, target.id, 'ROLE_CHANGED');
+
+        return updated;
+      });
+    } catch (error) {
+      mapUserConflictError(error);
+    } finally {
+      invalidateDeviceSessionCacheByUser(actor.companyId, targetUserId);
+    }
   }
 
-  if (newOwnerId === actorUserId) {
-    throw new ConflictError('Cannot transfer ownership to yourself.');
-  }
+  /**
+   * Transfers company ownership atomically from the current active Owner (role_id = 1)
+   * to an active employee (role_id 3–6) in the same verified company context.
+   */
+  export async function transferOwnership(
+    newOwnerId: string,
+    newOwnerEmail: string,
+  ): Promise<{ previousOwnerId: string; newOwnerId: string; roleId: UserRoleId }> {
+    const actor = getRequiredTenantContext();
+    const { companyId, userId: actorUserId, roleId: actorRoleId } = actor;
 
-  try {
-    return await withTenantTransaction(async (tx) => {
-      // Step 1: Lock verified company row to serialize concurrent owner lifecycle mutations.
-      const locked = await lockActiveCompanyRow(tx, companyId);
-      if (!locked) {
-        throw new NotFoundError('Active company not found.');
-      }
+    if (actorRoleId !== USER_ROLES.OWNER) {
+      throw new ForbiddenError(
+        'Only the current active company owner can initiate an ownership transfer.',
+      );
+    }
 
-      // Step 2: Re-verify the initiating actor IS the current active Owner inside FOR UPDATE lock.
-      const currentOwner = await findActiveOwnerInCompany(tx, companyId);
-      if (!currentOwner) {
-        throw new NotFoundError('No active owner found for this company.');
-      }
-      if (
-        currentOwner.companyId !== companyId ||
-        currentOwner.id !== actorUserId ||
-        currentOwner.roleId !== USER_ROLES.OWNER
-      ) {
-        throw new ForbiddenError(
-          'Only the current active company owner can initiate an ownership transfer.',
+    if (newOwnerId === actorUserId) {
+      throw new ConflictError('Cannot transfer ownership to yourself.');
+    }
+
+    try {
+      return await withTenantTransaction(async (tx) => {
+        // Step 1: Lock verified company row to serialize concurrent owner lifecycle mutations.
+        const locked = await lockActiveCompanyRow(tx, companyId);
+        if (!locked) {
+          throw new NotFoundError('Active company not found.');
+        }
+
+        // Step 2: Re-verify the initiating actor IS the current active Owner inside FOR UPDATE lock.
+        const currentOwner = await findActiveOwnerInCompany(tx, companyId);
+        if (!currentOwner) {
+          throw new NotFoundError('No active owner found for this company.');
+        }
+        if (
+          currentOwner.companyId !== companyId ||
+          currentOwner.id !== actorUserId ||
+          currentOwner.roleId !== USER_ROLES.OWNER
+        ) {
+          throw new ForbiddenError(
+            'Only the current active company owner can initiate an ownership transfer.',
+          );
+        }
+
+        // Step 3: Verify the target is an active employee in the same verified company context.
+        const target = await tx.user.findFirst({
+          where: { id: newOwnerId, companyId },
+          select: {
+            id: true,
+            companyId: true,
+            roleId: true,
+            isActive: true,
+            username: true,
+          },
+        });
+        if (!target || target.companyId !== companyId) {
+          throw new NotFoundError('Target user not found in this company.');
+        }
+        if (!target.isActive) {
+          throw new BadRequestError('Target employee is inactive and cannot receive ownership.');
+        }
+        if (target.roleId === USER_ROLES.OWNER) {
+          throw new ConflictError('Target user is already the owner.');
+        }
+        if (target.roleId === USER_ROLES.ADMIN) {
+          throw new ForbiddenError(
+            'Cannot promote Admin directly to Owner. Demote to employee first if intended.',
+          );
+        }
+        if (!isUserRoleId(target.roleId)) {
+          throw new BadRequestError('Target user holds an unrecognized role ID.');
+        }
+
+        // Step 4: Check email conflicts visible within current tenant.
+        const emailConflict = await tx.user.findFirst({
+          where: { email: newOwnerEmail },
+          select: { id: true },
+        });
+        if (emailConflict) {
+          throw new ConflictError('Email address is already in use by another account.');
+        }
+
+        // Step 5: Demote the current Owner to Admin BEFORE promoting target employee.
+        await tx.user.update({
+          where: { id: currentOwner.id },
+          data: { roleId: USER_ROLES.ADMIN },
+        });
+
+        // Step 6: Atomically promote the target employee to Owner (role_id = 1, email set, username NULL).
+        await tx.user.update({
+          where: { id: target.id },
+          data: {
+            roleId: USER_ROLES.OWNER,
+            email: newOwnerEmail,
+            username: null,
+          },
+        });
+
+        // Step 7: Immediately revoke active sessions & refresh tokens for both accounts.
+        await revokeSessionsByUserInTx(tx, companyId, currentOwner.id, 'OWNERSHIP_TRANSFER');
+        await revokeSessionsByUserInTx(tx, companyId, target.id, 'OWNERSHIP_TRANSFER');
+
+        logger.info(
+          {
+            companyId,
+            previousOwnerId: currentOwner.id,
+            newOwnerId: target.id,
+          },
+          'Company ownership transferred successfully',
         );
-      }
 
-      // Step 3: Verify the target is an active employee in the same verified company context.
-      const target = await tx.user.findFirst({
-        where: { id: newOwnerId, companyId },
-        select: {
-          id: true,
-          companyId: true,
-          roleId: true,
-          isActive: true,
-          username: true,
-        },
-      });
-      if (!target || target.companyId !== companyId) {
-        throw new NotFoundError('Target user not found in this company.');
-      }
-      if (!target.isActive) {
-        throw new BadRequestError('Target employee is inactive and cannot receive ownership.');
-      }
-      if (target.roleId === USER_ROLES.OWNER) {
-        throw new ConflictError('Target user is already the owner.');
-      }
-      if (target.roleId === USER_ROLES.ADMIN) {
-        throw new ForbiddenError(
-          'Cannot promote Admin directly to Owner. Demote to employee first if intended.',
-        );
-      }
-      if (!isUserRoleId(target.roleId)) {
-        throw new BadRequestError('Target user holds an unrecognized role ID.');
-      }
-
-      // Step 4: Check email conflicts visible within current tenant.
-      const emailConflict = await tx.user.findFirst({
-        where: { email: newOwnerEmail },
-        select: { id: true },
-      });
-      if (emailConflict) {
-        throw new ConflictError('Email address is already in use by another account.');
-      }
-
-      // Step 5: Demote the current Owner to Admin BEFORE promoting target employee.
-      await tx.user.update({
-        where: { id: currentOwner.id },
-        data: { roleId: USER_ROLES.ADMIN },
-      });
-
-      // Step 6: Atomically promote the target employee to Owner (role_id = 1, email set, username NULL).
-      await tx.user.update({
-        where: { id: target.id },
-        data: {
-          roleId: USER_ROLES.OWNER,
-          email: newOwnerEmail,
-          username: null,
-        },
-      });
-
-      logger.info(
-        {
-          companyId,
+        return {
           previousOwnerId: currentOwner.id,
           newOwnerId: target.id,
-        },
-        'Company ownership transferred successfully',
-      );
-
-      return {
-        previousOwnerId: currentOwner.id,
-        newOwnerId: target.id,
-        roleId: USER_ROLES.OWNER,
-      };
-    });
-  } catch (error) {
-    if (isUniqueConstraintError(error, 'email') || isUniqueConstraintError(error)) {
-      throw new ConflictError('Email address is already in use by another account.');
+          roleId: USER_ROLES.OWNER,
+        };
+      });
+    } catch (error) {
+      if (isUniqueConstraintError(error, 'email') || isUniqueConstraintError(error)) {
+        throw new ConflictError('Email address is already in use by another account.');
+      }
+      throw error;
+    } finally {
+      invalidateDeviceSessionCacheByUser(companyId, actorUserId);
+      invalidateDeviceSessionCacheByUser(companyId, newOwnerId);
     }
-    throw error;
-  } finally {
-    invalidateDeviceSessionCacheByUser(companyId, actorUserId);
-    invalidateDeviceSessionCacheByUser(companyId, newOwnerId);
   }
-}
