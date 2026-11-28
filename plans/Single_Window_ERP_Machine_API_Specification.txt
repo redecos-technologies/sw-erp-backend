@@ -1,0 +1,852 @@
+SINGLE WINDOW ERP
+MACHINE MANAGEMENT MODULE
+COMPLETE API REQUIREMENTS & IMPLEMENTATION SPECIFICATION
+
+Project: Single Window ERP
+Backend: Existing sw-erp-backend
+Module: Machine Management
+API Base: /api/v1
+Version: V1
+
+============================================================
+1. PURPOSE
+============================================================
+
+Implement Machine Management in the existing Single Window ERP backend.
+
+This module manages the physical manufacturing equipment owned, leased or operated by a company.
+
+Examples:
+- CNC Milling Machine
+- Vertical Machining Center (VMC)
+- Horizontal Machining Center (HMC)
+- CNC Turning / Lathe Machine
+- Wire EDM Machine
+- Surface Grinding Machine
+- Drilling Machine
+
+Machine records will later be used by:
+- Production planning
+- Production operations
+- Machine allocation
+- Shop Floor execution
+- Machine utilization dashboards
+- Maintenance planning and history
+- Owner dashboards and reports
+
+This task creates the machine master-data and maintenance foundation. Production planning, machine allocation and shop-floor execution remain separate future modules.
+
+============================================================
+2. EXISTING ARCHITECTURE - PRESERVE IT
+============================================================
+
+Existing stack:
+- Node.js 24, TypeScript 7, Express 5
+- PostgreSQL 17, Prisma ORM 7, PrismaPg adapter
+- Zod 4, JWT, Argon2id, Pino
+- Vitest and Supertest
+- Multi-tenant shared PostgreSQL database
+- PostgreSQL RLS and FORCE ROW LEVEL SECURITY
+- Modular monolith
+- Tenant context established using existing tenant transaction helpers
+
+Existing role IDs:
+1 Owner
+2 Admin
+3 Programmer / Planner
+4 Shop Floor IC
+5 QC
+6 Dispatch / Billing
+
+Proposed permissions:
+- Owner: full machine management
+- Admin: full machine management
+- Programmer / Planner: machine read
+- Shop Floor IC: machine read; breakdown reporting only if approved
+- QC: no machine access by default
+- Dispatch / Billing: no machine access by default
+
+Suggested permission keys:
+- machine:read
+- machine:create
+- machine:update
+- machine:archive
+- machine:manage-status
+- machine:manage-maintenance
+
+Inspect existing permission and role-permission seed mechanisms before adding anything. Do not create a second authorization system. Enforce permissions in the backend.
+
+Before coding, inspect AGENTS.md, master documentation, Prisma schema and migrations, tenant helpers, permission middleware, module patterns, response/error conventions and existing tests. Reuse the existing architecture.
+
+============================================================
+3. SCOPE
+============================================================
+
+IN SCOPE:
+- Create, list, search, filter and view machines
+- Update machine details
+- Archive/deactivate machines
+- Optional restore if supported
+- Machine code generation
+- Machine specifications
+- Machine location and installation details
+- Controlled machine lifecycle status
+- Status history
+- Maintenance and breakdown records
+- Maintenance history
+- Validation, permissions, RLS and tests
+
+OUT OF SCOPE:
+- Production plan creation
+- Production operation creation
+- Machine allocation to production operations
+- Shop Floor operation execution
+- CNC program/file management
+- Tool allocation
+- Machine utilization/OEE calculations
+- IoT/PLC telemetry
+- Spare-parts inventory deduction
+- Purchase orders
+
+Do not fabricate future production or utilization data.
+
+============================================================
+4. MACHINE DATABASE MODEL
+============================================================
+
+Create Prisma model Machine mapped to PostgreSQL table machines.
+
+Recommended fields:
+
+IDENTITY:
+- id: UUID primary key
+- companyId: UUID, required tenant owner
+- machineCode: required, unique within company
+- machineName: required, trimmed, sensible maximum length
+- machineType: controlled type/code
+- manufacturer: optional
+- model: optional
+- serialNumber: optional
+- description: optional
+
+CLASSIFICATION:
+- machineCategory: optional controlled category if genuinely distinct from machineType
+- machineSubtype: optional controlled code if needed
+
+SPECIFICATIONS:
+Store machine-specific specifications in validated JSONB or normalized columns based on actual query/report requirements.
+
+Possible specifications:
+- axes
+- xTravelMm
+- yTravelMm
+- zTravelMm
+- spindleMaxRpm
+- tableSizeMm
+- maxWorkpieceWeightKg
+- controllerBrand
+- controllerModel
+- toolMagazineCapacity
+- chuckSizeMm
+- machine-specific capabilities
+
+If using JSONB:
+- Define Zod validation by machine type where practical.
+- Use consistent units: lengths in mm, speed in RPM, weight in kg.
+- Use controlled categorical codes.
+- Reject arbitrary unvalidated JSON.
+- Document the specification schema/versioning approach.
+- Do not create many nullable columns for every possible machine type without a clear need.
+
+LOCATION AND DATES:
+- locationName or factoryArea
+- purchaseDate
+- installationDate
+- commissioningDate
+- warrantyStartDate
+- warrantyEndDate
+- purchaseReference
+- supplierId only if a Supplier model exists or is later implemented
+
+FINANCIAL:
+- purchaseCost: optional Decimal, never floating point
+- currencyCode: optional ISO currency code, default only if product rules establish one
+
+LIFECYCLE:
+- status: controlled lifecycle status
+- notes: optional
+- archivedAt: nullable if soft archive is used
+
+AUDIT:
+- createdAt
+- updatedAt
+- createdById if consistent with existing conventions
+- updatedById if consistent with existing conventions
+
+Do not store machine utilization hours as manually editable master data. Later calculate utilization from production/activity events.
+
+Every machine must belong to exactly one company. companyId comes from authenticated tenant context, never from request input.
+
+============================================================
+5. MACHINE STATUS MODEL
+============================================================
+
+Suggested lifecycle statuses:
+- ACTIVE: registered and eligible for scheduling, subject to availability
+- INACTIVE: intentionally unavailable
+- UNDER_MAINTENANCE: undergoing planned maintenance
+- BREAKDOWN: unavailable due to a fault
+- DECOMMISSIONED: permanently retired
+
+Do not confuse lifecycle status with real-time operating state.
+
+Future real-time states may include:
+- IDLE
+- SETUP
+- RUNNING
+- PAUSED
+- STOPPED
+
+Do not implement RUNNING/IDLE/SETUP as arbitrary master-data edits. These should later come from shop-floor execution or machine activity events.
+
+For V1, implement only lifecycle status that is actually needed.
+
+Rules:
+- INACTIVE, BREAKDOWN, UNDER_MAINTENANCE and DECOMMISSIONED machines must not be eligible for new production allocation.
+- Status changes must be validated and auditable.
+- Require a reason for BREAKDOWN, UNDER_MAINTENANCE and DECOMMISSIONED.
+- Do not silently change status when creating maintenance records unless an explicit workflow requires it.
+- Check for active production allocations before status changes once allocation functionality exists. Do not invent automatic reassignment.
+
+============================================================
+6. MACHINE CODE GENERATION
+============================================================
+
+Generate machineCode on the backend. Suggested format:
+MCH-000001
+MCH-000002
+
+Requirements:
+- Sequence per company.
+- Safe under concurrent creation.
+- Use database-backed counter/sequence or another concurrency-safe approach.
+- Never generate by counting existing rows.
+- Never trust a client-supplied code.
+- Never reuse codes, including archived/decommissioned machines.
+- Code remains stable after creation.
+
+Reuse an existing safe numbering utility if available.
+
+============================================================
+7. MACHINE MASTER API ENDPOINTS
+============================================================
+
+All paths are relative to /api/v1.
+
+A. CREATE MACHINE
+
+POST /machines
+Access: Owner, Admin
+
+Example request:
+
+{
+  "machineName": "VMC Machine 01",
+  "machineType": "VMC",
+  "manufacturer": "Haas",
+  "model": "VF-2",
+  "serialNumber": "SN12345",
+  "description": "Vertical machining center",
+  "locationName": "Production Floor 1",
+  "purchaseDate": "2024-12-20",
+  "installationDate": "2025-01-10",
+  "commissioningDate": "2025-01-15",
+  "warrantyStartDate": "2025-01-15",
+  "warrantyEndDate": "2027-01-14",
+  "specifications": {
+    "axes": 3,
+    "xTravelMm": 762,
+    "yTravelMm": 406,
+    "zTravelMm": 508,
+    "spindleMaxRpm": 8100,
+    "toolMagazineCapacity": 20,
+    "controllerModel": "Example Controller"
+  },
+  "purchaseCost": "4500000.00",
+  "currencyCode": "INR",
+  "notes": "Primary production machine"
+}
+
+Backend responsibilities:
+- Validate with Zod.
+- Normalize strings and controlled values.
+- Derive companyId and createdById from authenticated context.
+- Generate machineCode.
+- Validate dates and specifications.
+- Apply duplicate policy and database constraints.
+- Create in tenant transaction.
+- Default status to ACTIVE unless approved workflow says otherwise.
+- Return HTTP 201.
+
+Example response:
+
+{
+  "success": true,
+  "message": "Machine created successfully",
+  "data": {
+    "id": "machine-uuid",
+    "machineCode": "MCH-000001",
+    "machineName": "VMC Machine 01",
+    "machineType": "VMC",
+    "manufacturer": "Haas",
+    "model": "VF-2",
+    "status": "ACTIVE",
+    "createdAt": "2026-11-28T10:00:00.000Z"
+  }
+}
+
+B. LIST MACHINES
+
+GET /machines
+Access: Owner, Admin, Programmer / Planner. Shop Floor IC read access only if approved.
+
+Query parameters:
+- page: default 1, minimum 1
+- limit: default 20, maximum 100
+- search: machineCode, machineName, manufacturer, model, serialNumber
+- machineType
+- manufacturer
+- status
+- locationName
+- sortBy: allowlist such as machineCode, machineName, machineType, createdAt, updatedAt
+- sortOrder: asc or desc
+
+Example:
+GET /machines?page=1&limit=20&machineType=VMC&status=ACTIVE&sortBy=machineCode&sortOrder=asc
+
+Requirements:
+- Always use authenticated tenant context and RLS.
+- Never accept companyId as tenant selector.
+- Validate query parameters.
+- Use sorting allowlist.
+- Use database pagination.
+- Exclude archived records by default.
+- Return key specifications and status without unnecessarily large payloads.
+
+Example response:
+
+{
+  "success": true,
+  "data": [
+    {
+      "id": "machine-uuid",
+      "machineCode": "MCH-000001",
+      "machineName": "VMC Machine 01",
+      "machineType": "VMC",
+      "manufacturer": "Haas",
+      "model": "VF-2",
+      "locationName": "Production Floor 1",
+      "status": "ACTIVE"
+    }
+  ],
+  "pagination": {
+    "page": 1,
+    "limit": 20,
+    "totalItems": 1,
+    "totalPages": 1
+  }
+}
+
+C. GET MACHINE DETAILS
+
+GET /machines/:id
+Access: Owner, Admin, Programmer / Planner; Shop Floor IC only if approved.
+
+Requirements:
+- Validate UUID.
+- Query only within authenticated tenant.
+- Return 404 if absent from current tenant.
+- Do not reveal whether UUID exists in another company.
+- Return machine details, specifications, location, status and timestamps.
+- Include maintenance summary only if actual maintenance records exist.
+- Do not fabricate utilization, running hours or production allocations.
+
+D. UPDATE MACHINE
+
+PATCH /machines/:id
+Access: Owner, Admin
+
+Example request:
+
+{
+  "machineName": "VMC Machine 01 - Updated",
+  "locationName": "Production Floor 2",
+  "description": "Updated machine description",
+  "specifications": {
+    "axes": 3,
+    "xTravelMm": 762,
+    "yTravelMm": 406,
+    "zTravelMm": 508,
+    "spindleMaxRpm": 8100,
+    "toolMagazineCapacity": 24
+  }
+}
+
+Requirements:
+- PATCH semantics: omitted fields remain unchanged.
+- Reject empty updates.
+- Validate supplied fields.
+- Verify tenant ownership.
+- Update updatedAt and updatedById.
+- Do not allow changing id, companyId, machineCode, createdAt or createdById.
+- Do not silently overwrite omitted specification fields.
+- Define whether specifications are replaced as a complete object or merged. Prefer predictable documented behaviour.
+- Handle serial number uniqueness according to approved policy.
+
+E. ARCHIVE MACHINE
+
+DELETE /machines/:id
+Access: Owner, Admin
+
+This must soft-archive, not physically delete.
+
+Requirements:
+- Verify tenant ownership.
+- Preserve machine identity and history.
+- Do not delete machines referenced by production, allocations, maintenance or reports.
+- Prevent archived machines from new production allocation.
+- Preserve machineCode permanently.
+- Do not cascade-delete related records.
+- Return consistent response if already archived.
+
+Example:
+{
+  "success": true,
+  "message": "Machine archived successfully"
+}
+
+F. OPTIONAL RESTORE
+
+PATCH /machines/:id/restore
+Access: Owner, Admin
+
+Implement only if restoration is required. Do not automatically reactivate a decommissioned machine. Preserve code and history.
+
+============================================================
+8. MACHINE STATUS API
+============================================================
+
+If status changes need a dedicated workflow:
+
+PATCH /machines/:id/status
+Access: Owner/Admin. Shop Floor IC may report breakdown only if explicitly authorized.
+
+Example request:
+
+{
+  "status": "UNDER_MAINTENANCE",
+  "reason": "Scheduled spindle maintenance",
+  "notes": "Maintenance planned for this shift"
+}
+
+Requirements:
+- Validate allowed transitions.
+- Require reason for BREAKDOWN, UNDER_MAINTENANCE and DECOMMISSIONED.
+- Record actor, timestamp, previous status and new status.
+- Prevent invalid transitions.
+- Do not allow ordinary PATCH to bypass this workflow if status has a dedicated endpoint.
+- Do not bypass active production allocation checks when that module exists.
+- Do not conflate lifecycle status with RUNNING/IDLE/SETUP states.
+
+If status history is implemented, create MachineStatusHistory with tenant isolation. Prevent normal application operations from rewriting historical events where appropriate.
+
+============================================================
+9. MACHINE MAINTENANCE APIs
+============================================================
+
+Maintenance is a machine sub-resource with its own history.
+
+Suggested Prisma model:
+MachineMaintenance
+
+Suggested table:
+machine_maintenance_records
+
+Potential fields:
+- id
+- companyId
+- machineId
+- maintenanceType: PREVENTIVE, BREAKDOWN, REPAIR, INSPECTION, OTHER
+- title
+- description
+- reportedAt
+- startedAt
+- completedAt
+- reportedById
+- technician reference only if existing employee model supports it
+- downtimeMinutes if reliably recorded
+- cost as Decimal
+- currencyCode
+- nextMaintenanceDate if applicable
+- status: OPEN, IN_PROGRESS, COMPLETED, CANCELLED
+- resolutionNotes
+- createdAt
+- updatedAt
+
+Do not invent unsupported employee, supplier or inventory relations.
+
+A. CREATE MAINTENANCE RECORD
+
+POST /machines/:id/maintenance
+Access: Owner, Admin. Shop Floor IC may report breakdown only if explicitly authorized.
+
+Example request:
+
+{
+  "maintenanceType": "BREAKDOWN",
+  "title": "Spindle vibration",
+  "description": "Abnormal vibration observed during operation",
+  "reportedAt": "2026-11-28T08:30:00.000Z",
+  "status": "OPEN",
+  "notes": "Machine stopped for inspection"
+}
+
+Requirements:
+- Verify machine belongs to current company.
+- Validate type and status.
+- Associate authenticated actor.
+- Preserve history.
+- Do not automatically change machine status unless explicitly defined.
+- If breakdown creation automatically sets machine status to BREAKDOWN, perform both changes atomically and document the rule.
+
+B. LIST MAINTENANCE HISTORY
+
+GET /machines/:id/maintenance
+Access: Owner, Admin; other read-only roles only if approved.
+
+Query parameters:
+- page
+- limit
+- maintenanceType
+- status
+- fromDate
+- toDate
+- sortOrder
+
+Requirements:
+- Tenant-safe.
+- Verify machine belongs to current company.
+- Validate date ranges.
+- Use pagination.
+- Return history in documented order.
+
+C. GET MAINTENANCE RECORD
+
+GET /machines/:id/maintenance/:maintenanceId
+
+Requirements:
+- Both machine and maintenance record must belong to current tenant.
+- Maintenance record must belong to the machine in the route.
+- Return 404 for mismatched or foreign records.
+
+D. UPDATE MAINTENANCE RECORD
+
+PATCH /machines/:id/maintenance/:maintenanceId
+Access: Owner, Admin
+
+Requirements:
+- Define editable fields.
+- Do not change original reporter or creation timestamp.
+- Preserve status history where required.
+- Completion must record completedAt and resolution details.
+- Define correction policy for completed records; do not silently rewrite historical maintenance.
+
+For V1, decide whether nextMaintenanceDate on a maintenance record is enough. If recurring preventive schedules are required, design a separate schedule model in a later approved task.
+
+============================================================
+10. DUPLICATE PREVENTION
+============================================================
+
+Suggested policy:
+- machineCode: always unique within company.
+- serialNumber: unique within company when supplied, if business confirms serial numbers are unique in its records.
+- machineName: not necessarily unique.
+- manufacturer/model: not unique.
+
+Use database constraints for concurrency safety. Do not enforce uniqueness across tenants. Document the final policy.
+
+============================================================
+11. VALIDATION
+============================================================
+
+Use Zod 4 and existing conventions.
+
+Validate:
+- UUID parameters
+- machineName required, trimmed, non-empty
+- machineType controlled values
+- manufacturer/model/serial number lengths
+- date formats and logical date ordering
+- purchaseCost as non-negative decimal
+- currency code
+- location and description lengths
+- specification structure and units
+- lifecycle status
+- maintenance type/status
+- pagination and sorting allowlists
+- date filters and ranges
+
+Date rules:
+- commissioning date should not precede installation date unless approved exception.
+- warranty end must not precede warranty start.
+- maintenance completion must not precede maintenance start.
+- Reject invalid dates; do not silently coerce malformed values.
+
+Never use floating point for money. Reject mass assignment. Do not accept client-supplied companyId, createdById, updatedById or machineCode.
+
+============================================================
+12. DATABASE SECURITY AND MULTI-TENANCY
+============================================================
+
+- companyId on every machine and maintenance record.
+- Enable and FORCE RLS on tenant-owned tables.
+- Use app.current_company_id policies following existing conventions.
+- Add company-scoped indexes and unique constraints.
+- Use existing tenant transaction helper for reads/writes.
+- Company ID comes only from authenticated tenant context.
+- Grant runtime role only required DML permissions.
+- No runtime DDL, BYPASSRLS or superuser privileges.
+- Do not use unrestricted systemPrisma.
+- Preserve database role separation.
+- Test with at least two companies.
+- Ensure maintenance cannot reference a machine from another company.
+- Never modify applied migrations.
+- Never reset database or delete existing data.
+
+Where feasible, use tenant-consistent foreign keys/composite constraints so maintenance cannot reference another tenant's machine.
+
+============================================================
+13. PERMISSIONS
+============================================================
+
+Suggested permissions:
+- machine:read
+- machine:create
+- machine:update
+- machine:archive
+- machine:manage-status
+- machine:manage-maintenance
+
+Suggested assignment:
+- Owner: all
+- Admin: all
+- Programmer / Planner: read
+- Shop Floor IC: read; breakdown reporting only if approved
+- QC: none by default
+- Dispatch / Billing: none by default
+
+Inspect current seed data first. Do not change numeric role IDs or silently grant Shop Floor IC write access. Document final permission matrix.
+
+============================================================
+14. MODULE STRUCTURE
+============================================================
+
+Follow existing project patterns. Suggested:
+
+src/modules/machines/
+  machines.routes.ts
+  machines.controller.ts
+  machines.service.ts
+  machines.repository.ts
+  machines.schemas.ts
+  machines.types.ts
+
+Maintenance may be a separated submodule under machines or a separate module if that better matches existing architecture.
+
+Update route registration, Prisma schema, migrations, permission seeds, tests and documentation.
+
+Responsibilities:
+- Routes: HTTP methods and middleware
+- Controller: HTTP request/response
+- Service: business rules and orchestration
+- Repository: database access
+- Schemas: Zod validation
+- Types: module types
+
+Keep business logic out of controllers. Avoid duplicate infrastructure.
+
+============================================================
+15. AUTOMATED TEST REQUIREMENTS
+============================================================
+
+Use existing Vitest and Supertest. Use real PostgreSQL integration tests for RLS and constraints.
+
+CREATE:
+- Owner can create.
+- Admin can create.
+- Unauthorized roles cannot create.
+- Code generated by backend.
+- Client cannot set companyId/code.
+- Invalid type/specifications rejected.
+- Invalid date combinations rejected.
+- Concurrent creation cannot duplicate codes.
+- Duplicate serial number follows policy.
+
+LIST:
+- Authorized roles can list.
+- Unauthorized roles denied.
+- Pagination, search, filters and sorting work.
+- Archived machines excluded by default.
+- No cross-tenant results.
+
+GET:
+- Existing machine returns details.
+- Invalid UUID rejected.
+- Missing machine returns 404.
+- Foreign tenant machine returns 404.
+- No cross-tenant leakage.
+
+UPDATE:
+- Owner/Admin can update.
+- Unauthorized roles denied.
+- Partial update preserves omitted fields.
+- Immutable fields cannot be changed.
+- Specification update semantics work.
+- Cross-tenant update rejected.
+
+ARCHIVE:
+- Owner/Admin can archive.
+- Unauthorized roles denied.
+- Historical references preserved.
+- Archived machine cannot be allocated later.
+- No cascade deletion.
+- Cross-tenant archive rejected.
+
+STATUS:
+- Valid transition succeeds.
+- Invalid transition rejected.
+- Required reason enforced.
+- Actor/time recorded.
+- Allocation conflict handled according to documented policy.
+
+MAINTENANCE:
+- Authorized creation works.
+- Unauthorized creation denied.
+- Tenant ownership of machine and record verified.
+- Invalid date/status transitions rejected.
+- History retained.
+- Foreign machine ID rejected.
+- Breakdown/status coupling follows documented rule.
+
+DATABASE:
+- RLS blocks cross-company reads/writes.
+- FORCE RLS remains enabled.
+- Runtime role cannot bypass RLS.
+- No unrestricted database access introduced.
+
+Do not weaken existing tests to make the suite pass.
+
+============================================================
+16. DOCUMENTATION AND POSTMAN
+============================================================
+
+Create:
+docs/MACHINE_MODULE_API.md
+MACHINE_MODULE_POSTMAN_TESTING_GUIDE.md
+
+Document:
+- Every implemented endpoint
+- Method and path
+- Purpose
+- Authentication and permissions
+- Query parameters
+- Request/response schemas
+- Status lifecycle and transitions
+- Maintenance workflow
+- Validation/errors
+- Tenant isolation
+- Machine code generation
+- Duplicate policy
+- Postman examples
+- Test coverage
+
+Update existing API development tracker. Do not reuse API IDs. Do not mark hypothetical endpoints implemented or tested.
+
+============================================================
+17. FINAL VERIFICATION
+============================================================
+
+Run:
+
+npx prisma validate
+npm run typecheck
+npm run lint
+npm run build
+npm run test
+
+Also run focused machine and maintenance integration tests.
+
+Verify existing authentication, WebAuthn/device management, sessions, company APIs, user APIs, customer APIs if implemented, and RLS still work.
+
+Report actual test totals. Do not claim tests passed if skipped.
+
+============================================================
+18. IMPLEMENTATION RULES
+============================================================
+
+1. Work only in existing sw-erp-backend.
+2. Inspect architecture before coding.
+3. Reuse existing patterns.
+4. Do not create second auth/RBAC system.
+5. Do not modify applied migrations.
+6. Do not reset database.
+7. Do not delete existing data.
+8. Do not weaken RLS or database role separation.
+9. Do not use unrestricted systemPrisma.
+10. Do not trust client-supplied companyId.
+11. Do not physically delete machines through normal CRUD.
+12. Do not fabricate utilization or production data.
+13. Do not implement production planning/allocation in this task.
+14. Do not modify frontend.
+15. Keep code typed, modular and testable.
+16. Update docs and API tracker.
+17. Stop and report if a critical schema/business decision is unclear.
+
+============================================================
+19. IMPLEMENTATION SEQUENCE
+============================================================
+
+Step 1: Inspect architecture and prepare machine module plan.
+Step 2: Implement Machine model, migration, RLS and permissions.
+Step 3: Implement create/list/get/update/archive APIs.
+Step 4: Implement controlled status workflow and history.
+Step 5: Implement maintenance records/APIs if approved in this scope.
+Step 6: Add comprehensive tests.
+Step 7: Update API tracker, Postman guide and master documentation.
+Step 8: Run full verification and report results.
+
+Do not start Tool, Inventory or Production Planning modules in this task.
+
+============================================================
+20. EXPECTED FINAL REPORT
+============================================================
+
+Report:
+- Implementation summary
+- Files created/modified
+- Prisma models and migrations
+- RLS policies, indexes and constraints
+- Permissions added
+- APIs implemented
+- Request/response schemas
+- Machine code generation strategy
+- Status lifecycle and transition rules
+- Maintenance implementation
+- Tests added and actual results
+- Documentation updated
+- Known limitations
+- Decisions requiring approval
+
+Complete and verify Machine Management only.
+
+END OF MACHINE MANAGEMENT API SPECIFICATION

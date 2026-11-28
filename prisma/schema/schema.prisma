@@ -28,6 +28,14 @@ model Company {
   webAuthnChallenges WebAuthnChallenge[]
   sessions           UserSession[]
   refreshTokens      RefreshToken[]
+  customers               Customer[]
+  machines                Machine[]
+  machineStatusHistories  MachineStatusHistory[]
+  machineMaintenances     MachineMaintenance[]
+  tools                   Tool[]
+  toolAllocations         ToolAllocation[]
+  toolHistories           ToolHistory[]
+  companySequences        CompanySequence[]
 
   @@map("companies")
 }
@@ -63,6 +71,19 @@ model User {
   webAuthnChallenges WebAuthnChallenge[]
   sessions           UserSession[]
   refreshTokens      RefreshToken[]
+  createdCustomers     Customer[]             @relation("CustomerCreatedBy")
+  updatedCustomers     Customer[]             @relation("CustomerUpdatedBy")
+  createdMachines      Machine[]              @relation("MachineCreatedBy")
+  updatedMachines      Machine[]              @relation("MachineUpdatedBy")
+  machineStatusChanges MachineStatusHistory[] @relation("MachineStatusChangedBy")
+  reportedMaintenances    MachineMaintenance[]     @relation("MaintenanceReportedBy")
+  updatedMaintenances     MachineMaintenance[]     @relation("MaintenanceUpdatedBy")
+  createdTools            Tool[]                   @relation("ToolCreatedBy")
+  updatedTools            Tool[]                   @relation("ToolUpdatedBy")
+  allocatedToolsBy        ToolAllocation[]         @relation("ToolAllocatedBy")
+  allocatedToolsTo        ToolAllocation[]         @relation("ToolAllocatedTo")
+  toolHistoryEmployees    ToolHistory[]            @relation("ToolHistoryEmployee")
+  toolHistoryPerformers   ToolHistory[]            @relation("ToolHistoryPerformer")
 
   @@index([companyId])
   @@map("users")
@@ -235,4 +256,334 @@ model RolePermission {
   @@unique([roleId, permissionId], map: "uq_role_permission")
   @@index([permissionId])
   @@map("role_permissions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// company_sequences — concurrency-safe per-tenant document counters (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model CompanySequence {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId String   @map("company_id") @db.Uuid
+  entityKey String   @map("entity_key")
+  lastValue BigInt   @default(0) @map("last_value") @db.BigInt
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, entityKey], map: "uq_company_sequences_company_entity")
+  @@index([companyId])
+  @@map("company_sequences")
+}
+
+// ─────────────────────────────────────────────────────────────
+// customers — tenant-scoped customer master data (RLS enabled)
+//
+// Custom SQL in Stage 2A migration:
+//   - Partial unique index idx_customers_company_gstin_unique (WHERE gstin IS NOT NULL)
+//   - CHECK constraints (chk_customers_type, chk_customers_status,
+//                        chk_customers_code_format, chk_customers_gstin_format,
+//                        chk_customers_pan_format)
+//   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
+// ─────────────────────────────────────────────────────────────
+
+model Customer {
+  id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId            String    @map("company_id") @db.Uuid
+  customerCode         String    @map("customer_code")
+  customerName         String    @map("customer_name")
+  customerType         String    @default("COMPANY") @map("customer_type")
+  displayName          String?   @map("display_name")
+  contactPerson        String?   @map("contact_person")
+  email                String?
+  phone                String?
+  alternatePhone       String?   @map("alternate_phone")
+  website              String?
+  gstin                String?
+  pan                  String?
+  billingAddressLine1  String?   @map("billing_address_line1")
+  billingAddressLine2  String?   @map("billing_address_line2")
+  billingCity          String?   @map("billing_city")
+  billingDistrict      String?   @map("billing_district")
+  billingState         String?   @map("billing_state")
+  billingStateCode     String?   @map("billing_state_code")
+  billingPostalCode    String?   @map("billing_postal_code")
+  billingCountry       String?   @map("billing_country")
+  shippingAddressLine1 String?   @map("shipping_address_line1")
+  shippingAddressLine2 String?   @map("shipping_address_line2")
+  shippingCity         String?   @map("shipping_city")
+  shippingDistrict     String?   @map("shipping_district")
+  shippingState        String?   @map("shipping_state")
+  shippingStateCode    String?   @map("shipping_state_code")
+  shippingPostalCode   String?   @map("shipping_postal_code")
+  shippingCountry      String?   @map("shipping_country")
+  notes                String?
+  status               String    @default("ACTIVE")
+  archivedAt           DateTime? @map("archived_at") @db.Timestamptz()
+  createdById          String?   @map("created_by_id") @db.Uuid
+  updatedById          String?   @map("updated_by_id") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy User?   @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?   @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, id], map: "uq_customers_company_id_id")
+  @@unique([companyId, customerCode], map: "uq_customers_company_code")
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, customerType])
+  @@index([companyId, customerName])
+  @@index([companyId, billingCity])
+  @@index([companyId, billingState])
+  @@index([companyId, createdAt])
+  @@map("customers")
+}
+
+// ─────────────────────────────────────────────────────────────
+// machines — tenant-scoped manufacturing equipment master (RLS enabled)
+//
+// Custom SQL in Stage 2B migration:
+//   - Partial unique index idx_machines_company_serial_unique (WHERE serial_number IS NOT NULL)
+//   - CHECK constraints (chk_machines_type, chk_machines_category, chk_machines_status,
+//                        chk_machines_code_format, chk_machines_currency_format,
+//                        chk_machines_purchase_cost_non_negative, chk_machines_warranty_dates,
+//                        chk_machines_commissioning_date)
+//   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
+// ─────────────────────────────────────────────────────────────
+
+model Machine {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId         String    @map("company_id") @db.Uuid
+  machineCode       String    @map("machine_code")
+  machineName       String    @map("machine_name")
+  machineType       String    @map("machine_type")
+  machineCategory   String?   @map("machine_category")
+  manufacturer      String?
+  model             String?
+  serialNumber      String?   @map("serial_number")
+  description       String?
+  specifications    Json?     @db.JsonB
+  locationName      String?   @map("location_name")
+  purchaseDate      DateTime? @map("purchase_date") @db.Date
+  installationDate  DateTime? @map("installation_date") @db.Date
+  commissioningDate DateTime? @map("commissioning_date") @db.Date
+  warrantyStartDate DateTime? @map("warranty_start_date") @db.Date
+  warrantyEndDate   DateTime? @map("warranty_end_date") @db.Date
+  purchaseReference String?   @map("purchase_reference")
+  purchaseCost      Decimal?  @map("purchase_cost") @db.Decimal(14, 2)
+  currencyCode      String?   @map("currency_code")
+  status            String    @default("ACTIVE")
+  notes             String?
+  archivedAt        DateTime? @map("archived_at") @db.Timestamptz()
+  createdById       String?   @map("created_by_id") @db.Uuid
+  updatedById       String?   @map("updated_by_id") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company            Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy          User?                  @relation("MachineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy          User?                  @relation("MachineUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  statusHistory      MachineStatusHistory[]
+  maintenanceRecords MachineMaintenance[]
+
+  @@unique([companyId, id], map: "uq_machines_company_id_id")
+  @@unique([companyId, machineCode], map: "uq_machines_company_code")
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, machineType])
+  @@index([companyId, manufacturer])
+  @@index([companyId, locationName])
+  @@index([companyId, createdAt])
+  @@map("machines")
+}
+
+// ─────────────────────────────────────────────────────────────
+// machine_status_history — append-only machine lifecycle audit log (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model MachineStatusHistory {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId      String   @map("company_id") @db.Uuid
+  machineId      String   @map("machine_id") @db.Uuid
+  previousStatus String?  @map("previous_status")
+  newStatus      String   @map("new_status")
+  reason         String?
+  notes          String?
+  changedById    String?  @map("changed_by_id") @db.Uuid
+  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz()
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  machine   Machine @relation(fields: [companyId, machineId], references: [companyId, id], onDelete: Restrict, map: "machine_status_history_company_machine_fkey")
+  changedBy User?   @relation("MachineStatusChangedBy", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, machineId, changedAt])
+  @@map("machine_status_history")
+}
+
+// ─────────────────────────────────────────────────────────────
+// machine_maintenance_records — tenant-scoped maintenance & breakdown logs (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model MachineMaintenance {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId           String    @map("company_id") @db.Uuid
+  machineId           String    @map("machine_id") @db.Uuid
+  maintenanceType     String    @map("maintenance_type")
+  title               String
+  description         String?
+  reportedAt          DateTime  @default(now()) @map("reported_at") @db.Timestamptz()
+  startedAt           DateTime? @map("started_at") @db.Timestamptz()
+  completedAt         DateTime? @map("completed_at") @db.Timestamptz()
+  reportedById        String?   @map("reported_by_id") @db.Uuid
+  updatedById         String?   @map("updated_by_id") @db.Uuid
+  downtimeMinutes     Int?      @map("downtime_minutes")
+  cost                Decimal?  @db.Decimal(14, 2)
+  currencyCode        String?   @map("currency_code")
+  nextMaintenanceDate DateTime? @map("next_maintenance_date") @db.Date
+  status              String    @default("OPEN")
+  resolutionNotes     String?   @map("resolution_notes")
+  notes               String?
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company    Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  machine    Machine @relation(fields: [companyId, machineId], references: [companyId, id], onDelete: Restrict, map: "machine_maintenance_records_company_machine_fkey")
+  reportedBy User?   @relation("MaintenanceReportedBy", fields: [reportedById], references: [id], onDelete: SetNull)
+  updatedBy  User?   @relation("MaintenanceUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, machineId, reportedAt])
+  @@index([companyId, machineId, status])
+  @@index([companyId, maintenanceType])
+  @@map("machine_maintenance_records")
+}
+
+// ─────────────────────────────────────────────────────────────
+// tools — tenant-scoped cutting tool definitions (RLS enabled)
+
+// ─────────────────────────────────────────────────────────────
+// tools — one row = one individual physical tool (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model Tool {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  toolCode           String    @map("tool_code")
+  toolName           String    @map("tool_name")
+  serialNumber       String?   @map("serial_number")
+  subType            String    @map("sub_type")
+  d1Mm               Decimal?  @map("d1_mm") @db.Decimal(10, 3)
+  rMm                Decimal?  @map("r_mm") @db.Decimal(10, 3)
+  flutes             Int?
+  apMaxMm            Decimal?  @map("ap_max_mm") @db.Decimal(10, 3)
+  lReachMm           Decimal?  @map("l_reach_mm") @db.Decimal(10, 3)
+  d2ShankMm          Decimal?  @map("d2_shank_mm") @db.Decimal(10, 3)
+  oalMm              Decimal?  @map("oal_mm") @db.Decimal(10, 3)
+  substrate          String?
+  coating            String?
+  helixDeg           Decimal?  @map("helix_deg") @db.Decimal(5, 2)
+  coolant            String?
+  isoGroups          Json?     @map("iso_groups") @db.JsonB
+  remainingLifeHours Decimal   @default(0) @map("remaining_life_hours") @db.Decimal(10, 2)
+  toolCondition      String    @default("NEW") @map("tool_condition")
+  status             String    @default("AVAILABLE")
+  createdBy          String?   @map("created_by") @db.Uuid
+  updatedBy          String?   @map("updated_by") @db.Uuid
+  notes              String?
+  archivedAt         DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company       Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdByUser User?            @relation("ToolCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
+  updatedByUser User?            @relation("ToolUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
+  allocations   ToolAllocation[]
+  history       ToolHistory[]
+
+  @@unique([companyId, id], map: "uq_tools_company_id_id")
+  @@unique([companyId, toolCode], map: "uq_tools_company_code")
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, toolCondition])
+  @@index([companyId, subType])
+  @@index([companyId, remainingLifeHours])
+  @@index([companyId, createdAt])
+  @@map("tools")
+}
+
+// ─────────────────────────────────────────────────────────────
+// tool_allocations — allocation of physical tools to operations (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ToolAllocation {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String    @map("company_id") @db.Uuid
+  toolId                String    @map("tool_id") @db.Uuid
+  productionOperationId String?   @map("production_operation_id") @db.Uuid
+  allocatedByEmployeeId String?   @map("allocated_by_employee_id") @db.Uuid
+  allocatedToEmployeeId String?   @map("allocated_to_employee_id") @db.Uuid
+  allocatedAt           DateTime  @default(now()) @map("allocated_at") @db.Timestamptz()
+  allocationStatus      String    @default("ALLOCATED") @map("allocation_status")
+  actualStartTime       DateTime? @map("actual_start_time") @db.Timestamptz()
+  actualEndTime         DateTime? @map("actual_end_time") @db.Timestamptz()
+  remarks               String?
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company     Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tool        Tool          @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_tool_fkey")
+  allocatedBy User?         @relation("ToolAllocatedBy", fields: [allocatedByEmployeeId], references: [id], onDelete: SetNull)
+  allocatedTo User?         @relation("ToolAllocatedTo", fields: [allocatedToEmployeeId], references: [id], onDelete: SetNull)
+  history     ToolHistory[]
+
+  @@unique([companyId, id], map: "uq_tool_allocations_company_id_id")
+  @@index([companyId])
+  @@index([companyId, toolId])
+  @@index([companyId, allocationStatus])
+  @@index([companyId, productionOperationId])
+  @@map("tool_allocations")
+}
+
+// ─────────────────────────────────────────────────────────────
+// tool_history — append-only lifecycle & usage history per tool (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ToolHistory {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String   @map("company_id") @db.Uuid
+  toolId                String   @map("tool_id") @db.Uuid
+  toolAllocationId      String?  @map("tool_allocation_id") @db.Uuid
+  eventType             String   @map("event_type")
+  eventDate             DateTime @default(now()) @map("event_date") @db.Timestamptz()
+  actualUsageHours      Decimal? @map("actual_usage_hours") @db.Decimal(10, 2)
+  remainingLifeBefore   Decimal? @map("remaining_life_before") @db.Decimal(10, 2)
+  remainingLifeAfter    Decimal? @map("remaining_life_after") @db.Decimal(10, 2)
+  employeeId            String?  @map("employee_id") @db.Uuid
+  performedByEmployeeId String?  @map("performed_by_employee_id") @db.Uuid
+  conditionBefore       String?  @map("condition_before")
+  conditionAfter        String?  @map("condition_after")
+  statusBefore          String?  @map("status_before")
+  statusAfter           String?  @map("status_after")
+  serviceProvider       String?  @map("service_provider")
+  cost                  Decimal? @db.Decimal(14, 2)
+  currencyCode          String?  @map("currency_code")
+  reference             String?
+  sourceId              String?  @map("source_id") @db.Uuid
+  remarks               String?
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  company     Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tool        Tool            @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_history_company_tool_fkey")
+  allocation  ToolAllocation? @relation(fields: [companyId, toolAllocationId], references: [companyId, id], onDelete: Restrict, map: "tool_history_company_allocation_fkey")
+  employee    User?           @relation("ToolHistoryEmployee", fields: [employeeId], references: [id], onDelete: SetNull)
+  performedBy User?           @relation("ToolHistoryPerformer", fields: [performedByEmployeeId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, toolId, eventDate])
+  @@index([companyId, toolAllocationId])
+  @@index([companyId, eventType])
+  @@map("tool_history")
 }

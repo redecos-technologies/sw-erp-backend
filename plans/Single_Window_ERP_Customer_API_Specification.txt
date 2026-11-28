@@ -1,0 +1,487 @@
+SINGLE WINDOW ERP CUSTOMER MANAGEMENT MODULE COMPLETE API REQUIREMENTS &
+IMPLEMENTATION SPECIFICATION
+
+Project: Single Window ERP Backend: Existing sw-erp-backend Module:
+Customer Management API base: /api/v1 Version: V1 Status: Proposed
+implementation specification
+
+============================================================ 1. PURPOSE
+AND SCOPE ============================================================
+
+Implement customer master-data management in the existing Single Window
+ERP backend.
+
+Customers will later be referenced by: - Work Orders - Work Order
+Parts - Invoices - Payments - Dispatch records - Reports and dashboards
+
+Implement: - Create customer - List/search/filter customers - Get
+customer details - Update customer - Archive/deactivate customer -
+Optional restore endpoint if supported by the chosen status design -
+Pagination, sorting and validation - Customer code generation -
+Duplicate prevention - Tenant isolation and role-based authorization -
+Automated tests and API documentation
+
+Do not implement Work Orders, invoices, payments, dispatch, customer
+portal/login, GST e-invoicing, price lists or customer statements in
+this task.
+
+============================================================ 2. EXISTING
+ARCHITECTURE - PRESERVE IT
+============================================================
+
+Existing backend stack: - Node.js 24, TypeScript 7, Express 5 -
+PostgreSQL 17, Prisma ORM 7, PrismaPg adapter - Zod 4, JWT, Argon2id,
+Pino - Vitest and Supertest - Multi-tenant shared database - PostgreSQL
+RLS and FORCE ROW LEVEL SECURITY - Modular monolith - Tenant context
+established using the existing tenant transaction helper
+
+Existing roles: 1 Owner 2 Admin 3 Programmer / Planner 4 Shop Floor IC 5
+QC 6 Dispatch / Billing
+
+Proposed Customer permissions: - Owner: read, create, update, archive -
+Admin: read, create, update, archive - Programmer / Planner: read-only -
+Shop Floor IC: no customer access by default - QC: no customer access by
+default - Dispatch / Billing: read-only
+
+Inspect the existing permission model and seed mechanism. Add
+permissions using existing conventions. Do not create a second
+authorization system. Enforce permissions in the backend, not only in
+the frontend.
+
+Before coding, inspect AGENTS.md, master documentation, Prisma schema,
+migrations, tenant transaction helpers, permission middleware, module
+patterns, response/error conventions and existing tests.
+
+============================================================ 3. CUSTOMER
+DATA MODEL ============================================================
+
+Create a Prisma model Customer mapped to PostgreSQL table customers.
+
+Recommended fields:
+
+-   id: UUID primary key
+-   companyId: UUID, required tenant owner
+-   customerCode: required human-readable code, unique within company
+-   customerName: required, trimmed, max length around 150
+-   customerType: COMPANY or INDIVIDUAL
+-   displayName: optional trading/display name
+-   contactPerson: optional primary contact
+-   email: optional valid email
+-   phone: optional string, preserve country code and leading zeroes
+-   alternatePhone: optional string
+-   website: optional valid URL
+-   gstin: optional, uppercase, basic Indian GSTIN format validation
+-   pan: optional, uppercase, basic PAN format validation
+-   billingAddressLine1
+-   billingAddressLine2
+-   billingCity
+-   billingDistrict
+-   billingState
+-   billingStateCode
+-   billingPostalCode
+-   billingCountry
+-   shippingAddressLine1
+-   shippingAddressLine2
+-   shippingCity
+-   shippingDistrict
+-   shippingState
+-   shippingStateCode
+-   shippingPostalCode
+-   shippingCountry
+-   notes: optional text
+-   status: ACTIVE or INACTIVE
+-   createdAt
+-   updatedAt
+-   createdById: if consistent with current audit conventions
+-   updatedById: if consistent with current audit conventions
+-   archivedAt: nullable if using archive timestamps
+
+Use the project’s existing naming conventions. Address fields may be
+represented as structured JSON only if that is consistent with the
+existing database design and validation conventions. Choose one design
+and document it.
+
+Rules: - Every customer belongs to exactly one company. - companyId
+comes from authenticated tenant context, never from request
+body/query. - Customer IDs are UUIDs. - customerCode is unique per
+company. - GSTIN is unique per company when provided, unless an approved
+business rule says otherwise. - Phone and email are not globally
+unique. - Do not require GSTIN, PAN, email, phone or every address
+field. - Do not store a manually editable customer balance. Future
+balances must be derived from invoices, payments, credit notes and
+adjustments. - Do not allow normal update APIs to change id, companyId,
+customerCode, createdAt or createdById. - Ensure future Work Orders can
+reference customers using customerId. - Preserve historical references;
+do not cascade-delete business history.
+
+For Indian GSTIN/PAN, validate basic format only. Do not claim that
+format validation verifies registration or legal status with government
+systems.
+
+============================================================ 4. CUSTOMER
+CODE GENERATION
+============================================================
+
+Generate customerCode on the backend. Suggested format: CUST-000001
+CUST-000002
+
+Requirements: - Sequence is per company. - Must be safe under concurrent
+customer creation. - Use a database-backed counter/sequence or another
+concurrency-safe mechanism. - Do not generate by counting existing
+customer rows. - Do not trust client-supplied codes. - Never reuse
+previously issued codes, including archived customers. - Code does not
+change during normal updates.
+
+If the project already has a safe numbering utility, inspect and reuse
+it.
+
+============================================================ 5. API
+ENDPOINTS ============================================================
+
+All paths are relative to /api/v1.
+
+A. CREATE CUSTOMER
+
+POST /customers Access: Owner, Admin Purpose: Create a customer for the
+authenticated company.
+
+Example request:
+
+{ “customerName”: “ABC Precision Components Pvt Ltd”, “customerType”:
+“COMPANY”, “displayName”: “ABC Precision”, “contactPerson”: “Rahul
+Menon”, “email”: “rahul@example.com”, “phone”: “+91 9876543210”,
+“alternatePhone”: “+91 4841234567”, “website”: “https://example.com”,
+“gstin”: “32ABCDE1234F1Z5”, “pan”: “ABCDE1234F”, “billingAddress”: {
+“addressLine1”: “Industrial Estate”, “addressLine2”: “Building 4”,
+“city”: “Kochi”, “district”: “Ernakulam”, “state”: “Kerala”,
+“stateCode”: “32”, “postalCode”: “682001”, “country”: “India” },
+“shippingAddress”: { “addressLine1”: “Factory Road”, “city”: “Kochi”,
+“district”: “Ernakulam”, “state”: “Kerala”, “stateCode”: “32”,
+“postalCode”: “682002”, “country”: “India” }, “notes”: “Primary
+manufacturing customer” }
+
+Backend must: - Validate with Zod. - Normalize fields. - Get companyId
+from verified tenant context. - Get createdById from authenticated
+user. - Generate customerCode. - Apply duplicate checks and database
+constraints. - Create within the correct tenant transaction. - Return
+HTTP 201.
+
+Example response:
+
+{ “success”: true, “message”: “Customer created successfully”, “data”: {
+“id”: “customer-uuid”, “customerCode”: “CUST-000001”, “customerName”:
+“ABC Precision Components Pvt Ltd”, “customerType”: “COMPANY”, “status”:
+“ACTIVE”, “createdAt”: “2026-11-28T10:00:00.000Z” } }
+
+B. LIST CUSTOMERS
+
+GET /customers Access: Owner, Admin, Programmer / Planner, Dispatch /
+Billing
+
+Supported query parameters: - page: integer, default 1, minimum 1 -
+limit: integer, default 20, maximum 100 - search: search customerCode,
+customerName, displayName, contactPerson, email, phone and GSTIN -
+status: ACTIVE or INACTIVE; define documented option for all -
+customerType: COMPANY or INDIVIDUAL - city: city filter - state: state
+filter - gstin: GSTIN filter - sortBy: allowlist such as customerName,
+customerCode, createdAt, updatedAt - sortOrder: asc or desc; default
+createdAt desc
+
+Example: GET
+/customers?page=1&limit=20&search=precision&status=ACTIVE&sortBy=createdAt&sortOrder=desc
+
+Requirements: - Apply tenant context and RLS. - Never accept companyId
+as a tenant selector. - Validate query parameters. - Use an allowlist
+for sorting. - Use database pagination; do not load all records into
+memory. - Exclude archived records by default if archive is separate
+from status. - Return pagination metadata.
+
+Example response:
+
+{ “success”: true, “data”: [ { “id”: “customer-uuid”, “customerCode”:
+“CUST-000001”, “customerName”: “ABC Precision Components Pvt Ltd”,
+“displayName”: “ABC Precision”, “customerType”: “COMPANY”,
+“contactPerson”: “Rahul Menon”, “phone”: “+91 9876543210”, “email”:
+“rahul@example.com”, “city”: “Kochi”, “state”: “Kerala”, “gstin”:
+“32ABCDE1234F1Z5”, “status”: “ACTIVE”, “createdAt”:
+“2026-11-28T10:00:00.000Z” } ], “pagination”: { “page”: 1, “limit”: 20,
+“totalItems”: 1, “totalPages”: 1 } }
+
+C. GET CUSTOMER DETAILS
+
+GET /customers/:id Access: Owner, Admin, Programmer / Planner, Dispatch
+/ Billing
+
+Requirements: - Validate UUID. - Query only within authenticated
+tenant. - Return 404 if absent from current tenant. - Do not reveal
+whether another tenant owns the UUID. - Return customer profile,
+billing/shipping addresses and metadata. - Do not fabricate Work Order,
+invoice or payment counts before those modules exist.
+
+D. UPDATE CUSTOMER
+
+PATCH /customers/:id Access: Owner, Admin
+
+Requirements: - PATCH semantics: omitted fields remain unchanged. -
+Validate supplied fields only. - Reject empty updates. - Normalize
+strings. - Verify tenant ownership. - Update updatedAt and
+updatedById. - Do not permit changing id, companyId, customerCode,
+createdAt or createdById. - Handle GSTIN uniqueness conflicts. - Omitted
+shipping address must remain unchanged. - Define null versus omitted
+behaviour clearly. - Return updated customer.
+
+Example request:
+
+{ “customerName”: “ABC Precision Components Private Limited”,
+“contactPerson”: “Rahul Menon”, “email”: “accounts@example.com”,
+“phone”: “+91 9876543210”, “billingAddress”: { “addressLine1”: “New
+Industrial Estate”, “city”: “Kochi”, “district”: “Ernakulam”, “state”:
+“Kerala”, “stateCode”: “32”, “postalCode”: “682001”, “country”: “India”
+} }
+
+E. ARCHIVE CUSTOMER
+
+DELETE /customers/:id Access: Owner, Admin
+
+This endpoint must archive/deactivate, not physically delete.
+
+Requirements: - Verify tenant ownership. - Set status INACTIVE or
+archivedAt according to the selected schema. - Preserve all customer
+data and customerCode. - Prevent selection for new Work Orders by
+default. - Keep historical Work Order, invoice, payment and dispatch
+references valid. - Do not cascade-delete related business records. -
+Handle already archived customers consistently. - Return a success
+message.
+
+Example response:
+
+{ “success”: true, “message”: “Customer archived successfully” }
+
+F. OPTIONAL RESTORE
+
+PATCH /customers/:id/restore Access: Owner, Admin
+
+Only implement if restoration is required by the selected archive
+design. Restore to ACTIVE, preserve code/history and update audit
+metadata. Do not implement this if ordinary PATCH status management is
+sufficient.
+
+============================================================ 6.
+DUPLICATE PREVENTION
+============================================================
+
+-   customerCode: always unique within a company.
+-   GSTIN: unique within a company when supplied, unless approved
+    otherwise.
+-   Customer name: define whether duplicate names are rejected or only
+    warned about. Prefer allowing same names if business needs require
+    it.
+-   Phone and email: not unique by default.
+-   Never enforce uniqueness across different companies.
+-   Use database constraints for concurrency safety; application
+    pre-checks alone are insufficient.
+-   Handle Prisma unique-constraint errors using the project’s existing
+    error conventions.
+
+Document the final duplicate policy.
+
+============================================================ 7.
+VALIDATION ============================================================
+
+Use Zod 4 and existing shared validation conventions.
+
+Validate: - UUID route IDs - customerName required, trimmed and
+non-empty - customerType controlled values - email format if supplied -
+phone length and reasonable characters - website URL if supplied - GSTIN
+and PAN basic formats if supplied - address field lengths - notes
+maximum length - status controlled values - page and limit bounds -
+search length - sort field allowlist and sort order
+
+Do not require optional fields.
+
+Reject mass-assignment attempts. Do not accept client-supplied
+companyId, createdById, updatedById or generated customerCode.
+
+============================================================ 8.
+DATABASE, RLS AND TENANT ISOLATION
+============================================================
+
+-   Add companyId to customers.
+-   Enable and FORCE RLS.
+-   Use app.current_company_id tenant policies, following existing
+    conventions.
+-   Add appropriate indexes.
+-   Add unique constraints scoped to company.
+-   Grant only required runtime DML permissions.
+-   Do not grant runtime DDL, BYPASSRLS or superuser privileges.
+-   Use existing tenant transaction helper.
+-   Company ID must come from authenticated tenant context.
+-   Never use an unrestricted systemPrisma workaround.
+-   Test using at least two companies.
+-   Verify cross-company reads and writes are blocked.
+-   Never modify already-applied migrations.
+-   Never reset the database or delete existing data.
+
+Where practical, use tenant-consistent foreign keys so future Work
+Orders cannot reference a customer from another company. Verify Prisma 7
+and PostgreSQL compatibility before choosing the implementation.
+
+============================================================ 9.
+PERMISSIONS ============================================================
+
+Suggested permission keys: - customer:read - customer:create -
+customer:update - customer:archive
+
+Suggested assignment: - Owner: all four - Admin: all four - Programmer /
+Planner: customer:read - Shop Floor IC: none by default - QC: none by
+default - Dispatch / Billing: customer:read
+
+Inspect current permissions and seed mechanism first. Add permissions
+using existing conventions. Do not change numeric role IDs. If current
+RBAC policy differs, document the difference rather than silently
+changing existing policy.
+
+============================================================ 10. ERROR
+HANDLING ============================================================
+
+Use the existing response/error envelope.
+
+Expected statuses: - 400: malformed request, invalid query, empty
+PATCH - 401: missing/invalid authentication - 403: insufficient
+permission or device/session restriction - 404: customer not found in
+current tenant - 409: duplicate GSTIN/customer code or business
+conflict - 422: field validation errors if consistent with existing
+conventions - 429: rate limit exceeded where applicable
+
+Never expose another company’s customer data, SQL details or stack
+traces.
+
+============================================================ 11.
+SUGGESTED MODULE STRUCTURE
+============================================================
+
+Follow existing project patterns. Suggested:
+
+src/modules/customers/ customers.routes.ts customers.controller.ts
+customers.service.ts customers.repository.ts customers.schemas.ts
+customers.types.ts
+
+Also update route registration, Prisma schema, migrations, permission
+seed data, tests and docs.
+
+Responsibilities: - Routes: HTTP methods and middleware - Controller:
+HTTP request/response - Service: business rules and orchestration -
+Repository: database access - Schemas: Zod validation - Types: module
+types
+
+Do not put business logic in controllers. Do not create duplicate
+infrastructure.
+
+============================================================ 12. TEST
+REQUIREMENTS
+============================================================
+
+Use existing Vitest and Supertest setup. Use real PostgreSQL integration
+tests for RLS and constraints.
+
+CREATE: - Owner can create. - Admin can create. - Employees cannot
+create. - Required name validation. - Invalid email/GSTIN rejected. -
+Code generated by backend. - Client cannot set companyId. - Duplicate
+GSTIN rejected. - Concurrent creation cannot duplicate codes.
+
+LIST: - Owner/Admin can list. - Programmer / Planner and Dispatch /
+Billing can read. - Unauthorized roles denied. - Pagination, search,
+filters and sorting work. - Archived customers excluded by default where
+applicable. - No cross-tenant results.
+
+GET: - Existing customer returns details. - Invalid UUID rejected. -
+Missing customer returns 404. - Other tenant’s customer returns 404. -
+No cross-tenant information leakage.
+
+UPDATE: - Owner/Admin can update. - Unauthorized users denied. - Partial
+updates preserve omitted fields. - Invalid fields rejected. - companyId
+and customerCode cannot be changed. - Duplicate GSTIN update rejected. -
+Cross-tenant update rejected.
+
+ARCHIVE: - Owner/Admin can archive. - Unauthorized users denied. -
+Historical references preserved. - Archived customer excluded from new
+Work Order selection. - Repeated archive handled consistently. -
+Cross-tenant archive rejected.
+
+DATABASE: - RLS blocks cross-company reads/writes. - FORCE RLS remains
+enabled. - Runtime role cannot bypass RLS. - No unrestricted database
+access introduced.
+
+Do not weaken existing tests to make the new suite pass.
+
+============================================================ 13.
+DOCUMENTATION AND API TRACKER
+============================================================
+
+Create: docs/CUSTOMER_MODULE_API.md
+CUSTOMER_MODULE_POSTMAN_TESTING_GUIDE.md
+
+Update the existing API development tracker.
+
+Document: - Every endpoint and method - Purpose - Roles/permissions -
+Query parameters - Request schemas - Response schemas - Validation and
+errors - Tenant isolation - Customer code generation - Duplicate
+policy - Archive/restore behaviour - Postman examples - Test coverage
+
+Use actual implemented schemas. Do not mark hypothetical endpoints as
+implemented or tested. Do not reuse existing API IDs.
+
+============================================================ 14. FINAL
+VERIFICATION
+============================================================
+
+Run:
+
+npx prisma validate npm run typecheck npm run lint npm run build npm run
+test
+
+Also run focused customer integration tests.
+
+Verify existing authentication, WebAuthn, device management, sessions,
+company APIs and user APIs still work.
+
+Report actual test results. Do not claim tests passed if skipped.
+
+============================================================ 15.
+IMPLEMENTATION RULES
+============================================================
+
+1.  Work only in the existing sw-erp-backend.
+2.  Inspect architecture before coding.
+3.  Reuse existing patterns.
+4.  Do not create a second auth/RBAC system.
+5.  Do not modify applied migrations.
+6.  Do not reset the database.
+7.  Do not delete company/user data.
+8.  Do not weaken RLS or database role separation.
+9.  Do not use unrestricted systemPrisma.
+10. Do not trust client-supplied companyId.
+11. Do not physically delete customers through normal CRUD.
+12. Do not fabricate future module data.
+13. Do not implement Supplier, Inventory, Machine, Tool or Work Order
+    modules in this task.
+14. Do not modify the frontend.
+15. Keep code typed, modular and testable.
+16. Update docs and API tracker.
+17. Stop and report if a critical business/schema decision is unclear.
+
+============================================================ 16.
+EXPECTED FINAL REPORT
+============================================================
+
+Report: - Implementation summary - Files created and modified - Prisma
+models and migrations - RLS policies, indexes and constraints -
+Permissions added - APIs implemented - Request/response schemas -
+Customer code generation strategy - Duplicate prevention rules - Tests
+added and actual results - Documentation updated - Known limitations -
+Decisions requiring approval
+
+Complete and verify Customer Management only. Do not begin Supplier,
+Inventory, Machine, Tool or Work Order modules in this task.
+
+END OF CUSTOMER MANAGEMENT API SPECIFICATION

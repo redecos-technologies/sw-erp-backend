@@ -111,6 +111,131 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     module: 'dispatch',
     roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.DISPATCH_BILLING],
   },
+
+  // Customer Master Data
+  {
+    key: 'customer:read',
+    description: 'View and search company customers',
+    module: 'customers',
+    roles: [
+      USER_ROLES.OWNER,
+      USER_ROLES.ADMIN,
+      USER_ROLES.PROGRAMMER_PLANNER,
+      USER_ROLES.DISPATCH_BILLING,
+    ],
+  },
+  {
+    key: 'customer:create',
+    description: 'Create new customer records',
+    module: 'customers',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'customer:update',
+    description: 'Update customer profiles and status',
+    module: 'customers',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'customer:archive',
+    description: 'Archive (soft-deactivate) customer records',
+    module: 'customers',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+
+  // Machine Master & Maintenance
+  {
+    key: 'machine:read',
+    description: 'View and search company machines, status history, and maintenance records',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
+  },
+  {
+    key: 'machine:create',
+    description: 'Register new manufacturing machines',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine:update',
+    description: 'Update machine specifications and master data',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine:archive',
+    description: 'Archive and restore machines',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine:manage-status',
+    description: 'Transition machine lifecycle status with audit trail',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine:manage-maintenance',
+    description: 'Create and update machine maintenance and breakdown records',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+
+  // Physical Tool Master, Life, Condition/Status & Resharpening
+  {
+    key: 'tool:read',
+    description: 'View physical tools, life history, and resharpening records',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
+  },
+  {
+    key: 'tool:create',
+    description: 'Create individual physical tool records',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:update',
+    description: 'Update physical tool specifications and metadata',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:archive',
+    description: 'Retire/archive physical tool records',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:manage-condition',
+    description: 'Update physical tool condition with audit trail',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:manage-status',
+    description: 'Transition physical tool lifecycle status with audit trail',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:record-usage',
+    description: 'Record physical tool life consumption',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:manage-life',
+    description: 'Perform audited adjustments to physical tool remaining life',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'tool:manage-resharpening',
+    description: 'Record tool resharpening and refurbishment events',
+    module: 'tools',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
 ];
 
 async function seedPermissions(): Promise<void> {
@@ -127,6 +252,10 @@ async function seedPermissions(): Promise<void> {
 
   try {
     await prisma.$transaction(async (tx) => {
+      await tx.permission.deleteMany({
+        where: { key: 'tool:manage-instances' },
+      });
+
       for (const item of PERMISSION_SEEDS) {
         const permission = await tx.permission.upsert({
           where: { key: item.key },

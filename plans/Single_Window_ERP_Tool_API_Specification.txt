@@ -1,0 +1,1044 @@
+SINGLE WINDOW ERP
+TOOL MANAGEMENT MODULE
+COMPLETE API REQUIREMENTS & IMPLEMENTATION SPECIFICATION
+
+Project: Single Window ERP
+Backend: Existing sw-erp-backend
+Module: Tool Management
+API Base: /api/v1
+Version: V1
+
+============================================================
+1. PURPOSE
+============================================================
+
+Implement Tool Management for CNC cutting tools and machining accessories.
+
+Examples:
+- End Mills
+- Face Mills
+- Ball Nose Cutters
+- Drill Bits
+- Boring Tools
+- Tapping Tools
+- Turning Inserts
+- Reamers
+
+IMPORTANT DISTINCTION:
+
+Tool Definition:
+The general specification/type, e.g. "10 mm Carbide End Mill".
+
+Tool Instance:
+One individually tracked physical tool, e.g. the factory's 10 mm End Mill #001.
+
+One Tool Definition can have many Tool Instances. Each physical instance has its own condition, status, remaining life and history.
+
+This module provides tool master data and physical tool lifecycle tracking. Production-operation allocation and automatic usage capture are future modules.
+
+============================================================
+2. EXISTING ARCHITECTURE - PRESERVE IT
+============================================================
+
+Existing stack:
+- Node.js 24, TypeScript 7, Express 5
+- PostgreSQL 17, Prisma ORM 7, PrismaPg adapter
+- Zod 4, JWT, Argon2id, Pino
+- Vitest and Supertest
+- Multi-tenant shared database
+- PostgreSQL RLS and FORCE ROW LEVEL SECURITY
+- Modular monolith
+- Existing tenant transaction helpers
+
+Role IDs:
+1 Owner
+2 Admin
+3 Programmer / Planner
+4 Shop Floor IC
+5 QC
+6 Dispatch / Billing
+
+Suggested permissions:
+- tool:read
+- tool:create
+- tool:update
+- tool:archive
+- tool:manage-instances
+- tool:manage-condition
+- tool:record-usage
+- tool:manage-life
+- tool:manage-resharpening
+
+Suggested role access:
+- Owner/Admin: full tool management
+- Programmer / Planner: read-only
+- Shop Floor IC: read-only initially; actual usage reporting can be added with Shop Floor execution
+- QC: no access by default
+- Dispatch / Billing: no access by default
+
+Inspect existing permission seeds and role policies before implementation. Do not silently expand privileges.
+
+Before coding, inspect AGENTS.md, master documentation, Prisma schema/migrations, tenant helpers, permissions, module patterns, API response/error conventions and tests. Reuse the existing architecture. Do not create a second authorization or database-access system.
+
+============================================================
+3. SCOPE
+============================================================
+
+IN SCOPE:
+- Tool Definition CRUD and archive
+- Tool Instance registration and management
+- Tool type/category and specifications
+- Tool and instance code generation
+- Search, filtering, sorting and pagination
+- Condition and status management
+- Individual tool life tracking
+- Usage/life transactions and adjustments
+- Resharpening/refurbishment history
+- Tool instance history
+- RLS, permissions, validation, tests and documentation
+
+OUT OF SCOPE:
+- Tool allocation to production operations
+- Machine/operation tool assignment
+- Automatic usage deduction from CNC telemetry
+- Production operation execution
+- Purchase orders and supplier procurement
+- Inventory stock valuation
+- CNC program management
+
+Do not fabricate future production allocation or usage events.
+
+============================================================
+4. TOOL DEFINITION DATABASE MODEL
+============================================================
+
+Create Prisma model Tool mapped to table tools.
+
+A Tool is a reusable definition, not an individual physical tool.
+
+Recommended fields:
+
+IDENTITY:
+- id: UUID primary key
+- companyId: UUID, required tenant owner
+- toolCode: required, unique within company
+- toolName: required, trimmed
+- toolType: controlled type/code
+- toolCategory: optional controlled category
+- manufacturer: optional
+- manufacturerPartNumber: optional
+- description: optional
+
+SPECIFICATIONS:
+- specifications: validated JSONB or normalized columns
+- specificationVersion if needed
+
+Example specification keys:
+- diameterMm
+- cuttingLengthMm
+- overallLengthMm
+- fluteLengthMm
+- shankDiameterMm
+- numberOfFlutes
+- cornerRadiusMm
+- pointAngleDegrees
+- insertGrade
+- coating
+- material
+- holderInterface
+- maximumRecommendedRpm
+
+Rules:
+- All dimensional values use mm.
+- Speed uses RPM.
+- Angles use degrees.
+- Weight, if needed, uses kg.
+- Use controlled categorical codes.
+- Validate JSON with Zod based on toolType where practical.
+- Do not accept arbitrary unvalidated JSON.
+- Do not create excessive nullable columns for specifications that only apply to certain tool types.
+
+LIFECYCLE:
+- status: ACTIVE or INACTIVE
+- notes
+- createdAt
+- updatedAt
+- createdById/updatedById if consistent with existing conventions
+- archivedAt if using soft archive
+
+Rules:
+- toolCode is backend-generated and unique per company.
+- One Tool Definition can have many Tool Instances.
+- Do not delete a definition that has instances/history.
+- Archived/inactive definitions cannot be used to register new instances or future allocations.
+- Preserve existing instances and history.
+
+============================================================
+5. TOOL INSTANCE DATABASE MODEL
+============================================================
+
+Create Prisma model ToolInstance mapped to table tool_instances.
+
+Each row represents one physical tool.
+
+IDENTITY:
+- id: UUID
+- companyId: UUID, required
+- toolId: UUID, required reference to tools.id
+- instanceCode: required, unique within company
+- serialNumber: optional
+- batchNumber: optional
+- purchaseDate: optional
+- purchaseCost: optional Decimal
+- currencyCode: optional ISO currency code
+
+CONDITION:
+Suggested values:
+- NEW
+- USED
+- RESHARPENED
+- REFURBISHED
+- DAMAGED
+
+- conditionNotes: optional
+
+LIFE TRACKING:
+- expectedLifeHours: Decimal
+- remainingLifeHours: Decimal
+- usedLifeHours: Decimal or safely derived
+- lifeUnit: HOURS for V1 time-based tracking
+- lastLifeUpdatedAt
+- lastUsedAt
+
+Do not assume every tool is tracked in hours. For V1, support HOURS where applicable and allow tools to be marked as not life-tracked. Design any future PIECES/CYCLES life units as controlled extensions, not arbitrary strings.
+
+STATUS:
+- AVAILABLE
+- IN_USE
+- UNDER_RESHARPENING
+- DAMAGED
+- RETIRED
+- LOST
+
+Rules:
+- IN_USE should later be driven by allocation/execution, not arbitrary edits.
+- UNDER_RESHARPENING, DAMAGED, RETIRED and LOST cannot be allocated.
+- AVAILABLE means eligible for allocation subject to life and condition.
+- Do not allow arbitrary edits of remainingLifeHours through general PATCH.
+
+OTHER:
+- storageLocation
+- notes
+- createdAt
+- updatedAt
+- createdById/updatedById if consistent
+- archivedAt if soft archive is used
+
+Every instance must reference a Tool Definition belonging to the same company. Preserve all instance history.
+
+Use precise Decimal values for life accounting. Avoid floating-point persistence.
+
+============================================================
+6. CODE GENERATION
+============================================================
+
+Suggested formats:
+- Tool Definition: TOOL-000001
+- Tool Instance: TINST-000001
+
+Requirements:
+- Sequence per company.
+- Safe under concurrent requests.
+- Use database-backed counters or another concurrency-safe strategy.
+- Never generate by counting existing rows.
+- Never trust client-supplied codes.
+- Never reuse codes, including archived/retired records.
+- Codes remain stable.
+
+Reuse an existing safe numbering utility if available.
+
+============================================================
+7. TOOL DEFINITION APIs
+============================================================
+
+All paths are relative to /api/v1.
+
+A. CREATE TOOL DEFINITION
+
+POST /tools
+Access: Owner, Admin
+
+Example request:
+
+{
+  "toolName": "10 mm Carbide End Mill",
+  "toolType": "END_MILL",
+  "toolCategory": "MILLING",
+  "manufacturer": "Example Tools",
+  "manufacturerPartNumber": "EM-10-4F",
+  "description": "10 mm four-flute carbide end mill",
+  "specifications": {
+    "diameterMm": 10,
+    "overallLengthMm": 75,
+    "cuttingLengthMm": 25,
+    "shankDiameterMm": 10,
+    "numberOfFlutes": 4,
+    "coating": "TiAlN",
+    "material": "CARBIDE",
+    "maximumRecommendedRpm": 12000
+  },
+  "notes": "General-purpose milling tool"
+}
+
+Backend:
+- Validate with Zod.
+- Normalize strings and controlled values.
+- Derive companyId and createdById from authenticated context.
+- Generate toolCode.
+- Validate specifications for toolType.
+- Apply duplicate policy.
+- Create within tenant transaction.
+- Default status ACTIVE.
+- Return HTTP 201.
+
+B. LIST TOOL DEFINITIONS
+
+GET /tools
+Access: Owner, Admin, Programmer / Planner; Shop Floor IC read access only if approved.
+
+Query parameters:
+- page (default 1)
+- limit (default 20, maximum 100)
+- search (toolCode, toolName, manufacturer, manufacturerPartNumber)
+- toolType
+- toolCategory
+- manufacturer
+- status
+- sortBy (allowlist: toolCode, toolName, toolType, createdAt, updatedAt)
+- sortOrder (asc/desc)
+
+Requirements:
+- Tenant context and RLS always apply.
+- Never accept companyId as tenant selector.
+- Validate query values.
+- Use database pagination and sorting allowlist.
+- Exclude archived definitions by default.
+- Optionally return efficiently calculated instance count.
+- Do not include all instance history.
+
+C. GET TOOL DEFINITION
+
+GET /tools/:id
+Access: Owner, Admin, Programmer / Planner; other approved read roles.
+
+Return definition, specifications, status and timestamps. Validate UUID, tenant scope and return 404 for records not in current tenant. Do not return unbounded instance lists.
+
+D. UPDATE TOOL DEFINITION
+
+PATCH /tools/:id
+Access: Owner, Admin
+
+Requirements:
+- PATCH semantics; omitted fields remain unchanged.
+- Reject empty update.
+- Validate supplied fields.
+- Update updatedAt/updatedById.
+- Immutable: id, companyId, toolCode, createdAt, createdById.
+- Define whether specifications are replaced as a whole object or merged; document predictable behaviour.
+- Editing a definition must not silently alter existing instance life values.
+- Document impact of specification changes on existing instances.
+
+E. ARCHIVE TOOL DEFINITION
+
+DELETE /tools/:id
+Access: Owner, Admin
+
+Soft archive/deactivate only:
+- Preserve definition, instances and history.
+- Prevent new instances from being registered against archived definition.
+- Prevent future allocation of its instances.
+- Do not cascade-delete.
+- Handle repeated archive consistently.
+
+============================================================
+8. TOOL INSTANCE APIs
+============================================================
+
+A. REGISTER INSTANCE
+
+POST /tools/:id/instances
+Access: Owner, Admin
+
+Example request:
+
+{
+  "serialNumber": "EM10-0001",
+  "batchNumber": "BATCH-2026-001",
+  "purchaseDate": "2026-11-20",
+  "purchaseCost": "2500.00",
+  "currencyCode": "INR",
+  "condition": "NEW",
+  "expectedLifeHours": "100.00",
+  "remainingLifeHours": "100.00",
+  "lifeUnit": "HOURS",
+  "storageLocation": "Tool Cabinet A-01",
+  "notes": "Newly purchased tool"
+}
+
+Requirements:
+- Verify parent Tool Definition belongs to current tenant and is ACTIVE.
+- Derive companyId and toolId from authenticated context and route.
+- Generate instanceCode.
+- Validate life values and condition.
+- Remaining life cannot be negative.
+- Initial remaining life must not exceed expected life unless an explicitly approved exception exists.
+- Default status AVAILABLE when appropriate.
+- Create initial condition/life history where required.
+- Return HTTP 201.
+
+B. LIST INSTANCES FOR DEFINITION
+
+GET /tools/:id/instances
+Access: Owner, Admin, Programmer / Planner; Shop Floor IC if approved.
+
+Query parameters:
+- page
+- limit
+- status
+- condition
+- lifeStatus (ALL, LOW, EXHAUSTED)
+- location
+- sortBy
+- sortOrder
+
+Requirements:
+- Verify parent definition belongs to current tenant.
+- Paginate and filter.
+- Define low-life threshold or accept a validated percentage threshold.
+- No cross-tenant instances.
+
+C. LIST ALL INSTANCES
+
+GET /tool-instances
+Access: Owner, Admin, Programmer / Planner; Shop Floor IC if approved.
+
+Query parameters:
+- page
+- limit
+- search (instanceCode, serialNumber, toolName, toolCode)
+- toolId
+- toolType
+- status
+- condition
+- location
+- lowLifeOnly
+- sortBy
+- sortOrder
+
+Requirements:
+- Tenant-safe, paginated, allowlisted sorting.
+- Include concise parent Tool Definition information.
+- Do not load usage history into list response.
+
+D. GET INSTANCE DETAILS
+
+GET /tool-instances/:id
+Access: Owner, Admin, Programmer / Planner; Shop Floor IC if approved.
+
+Return:
+- Instance identity
+- Parent Tool Definition
+- Specifications
+- Serial/batch details
+- Condition and status
+- Expected/remaining life
+- Purchase details where authorized
+- Storage location
+- Last used/life update timestamps
+- Recent history only if bounded or paginated
+
+E. UPDATE INSTANCE METADATA
+
+PATCH /tool-instances/:id
+Access: Owner, Admin
+
+Editable metadata may include:
+- serialNumber
+- batchNumber
+- purchaseDate
+- purchaseCost
+- currencyCode
+- storageLocation
+- notes
+
+Do not allow changing:
+- id, companyId, toolId, instanceCode
+- remainingLifeHours or usedLifeHours
+- internal audit fields
+- IN_USE status without future allocation workflow
+
+Use dedicated condition, status and life endpoints for lifecycle changes.
+
+F. RETIRE/ARCHIVE INSTANCE
+
+DELETE /tool-instances/:id
+Access: Owner, Admin
+
+Soft archive or set RETIRED:
+- Preserve all usage/life/condition history.
+- Prevent future allocation.
+- Do not physically delete.
+- Do not retire while actively allocated/in use unless a future approved release/override workflow exists.
+
+============================================================
+9. CONDITION AND STATUS APIs
+============================================================
+
+A. UPDATE CONDITION
+
+PATCH /tool-instances/:id/condition
+Access: Owner, Admin. Shop Floor IC only if specifically authorized.
+
+Example:
+
+{
+  "condition": "RESHARPENED",
+  "reason": "Tool returned from sharpening",
+  "notes": "Cutting edge restored"
+}
+
+Allowed conditions:
+NEW, USED, RESHARPENED, REFURBISHED, DAMAGED
+
+Requirements:
+- Validate transitions.
+- Record previous/new condition, actor, timestamp and reason.
+- Preserve condition history.
+- Do not automatically restore tool life merely because condition becomes RESHARPENED.
+- DAMAGED tools cannot be allocated.
+
+B. UPDATE STATUS
+
+PATCH /tool-instances/:id/status
+Access: Owner, Admin. Shop Floor IC only for explicitly approved operational reporting.
+
+Statuses:
+AVAILABLE, IN_USE, UNDER_RESHARPENING, DAMAGED, RETIRED, LOST
+
+Requirements:
+- Validate transitions.
+- Do not permit arbitrary IN_USE without allocation once allocation exists.
+- UNDER_RESHARPENING, DAMAGED, RETIRED and LOST cannot be allocated.
+- Record previous/new status, actor, timestamp and reason.
+- Preserve status history.
+- Do not automatically set AVAILABLE without a completion action.
+
+============================================================
+10. TOOL LIFE TRACKING APIs
+============================================================
+
+Track life separately for every physical Tool Instance.
+
+A. RECORD LIFE CONSUMPTION
+
+POST /tool-instances/:id/life/consume
+Access: Owner/Admin for manual corrections. Actual production consumption must later be recorded by Shop Floor execution service.
+
+Example:
+
+{
+  "consumedHours": "2.50",
+  "reason": "Manual usage correction",
+  "reference": "Maintenance trial run",
+  "notes": "Usage recorded after trial"
+}
+
+Requirements:
+- Use precise Decimal values.
+- consumedHours must be positive.
+- Atomically create life transaction/history and update remaining life.
+- Never allow remaining life below zero.
+- If consumption exceeds remaining life, reject or apply an explicitly approved exhaustion policy. Never silently clamp.
+- Update used/remaining life consistently.
+- Update lastUsedAt and lastLifeUpdatedAt.
+- Record actor and source.
+- Support idempotency for future production event IDs.
+- Prevent duplicate processing of the same source event.
+- Do not allow clients to overwrite calculated totals.
+
+B. ADJUST LIFE
+
+POST /tool-instances/:id/life/adjustments
+Access: Owner, Admin only.
+
+Example:
+
+{
+  "adjustmentHours": "10.00",
+  "adjustmentType": "INCREASE",
+  "reason": "Life recalculated after inspection",
+  "notes": "Approved by maintenance supervisor"
+}
+
+Requirements:
+- Require reason.
+- Record before value, adjustment, after value, actor and timestamp.
+- Result cannot be negative.
+- Define whether life can exceed expected life; require explicit approval for exceptions.
+- Never overwrite prior history.
+- Update instance and insert history in one transaction.
+- No direct life edit through general PATCH.
+
+C. GET LIFE HISTORY
+
+GET /tool-instances/:id/life/history
+Access: Owner, Admin; read-only roles only if approved.
+
+Query:
+- page
+- limit
+- fromDate
+- toDate
+- transactionType (CONSUMPTION, ADJUSTMENT, RESET, RESHARPENING)
+
+Return transaction ID, type, amount, previous/new remaining life, reason, reference, actor and timestamp. Paginate and enforce tenant isolation.
+
+D. LOW-LIFE INFORMATION
+
+Expose expected and remaining life in instance list/detail.
+
+If providing LOW life filter, define a company-configurable threshold or validated percentage. Do not hardcode an unexplained threshold.
+
+An exhausted tool must not be eligible for future allocation.
+
+============================================================
+11. RESHARPENING AND REFURBISHMENT
+============================================================
+
+Suggested endpoint:
+
+POST /tool-instances/:id/resharpening
+Access: Owner, Admin
+
+Example:
+
+{
+  "serviceDate": "2026-11-28",
+  "serviceProvider": "Internal Tool Room",
+  "cost": "500.00",
+  "currencyCode": "INR",
+  "lifeRestoredHours": "40.00",
+  "reason": "Carbide end mill resharpening",
+  "notes": "Tool inspected and returned"
+}
+
+Requirements:
+- Verify instance belongs to current tenant.
+- Reject LOST or RETIRED instances.
+- Create separate resharpening history.
+- Record date, provider, actor, cost and life restored if supplied.
+- Update condition to RESHARPENED only according to approved workflow.
+- If life is restored, update it atomically with history.
+- Never automatically reset remaining life to expected life.
+- Never erase previous usage history.
+- Explicitly define whether resharpening increases expected life, restores a portion, or sets a new post-service life. These are not automatically equivalent.
+- Test the chosen formula.
+
+GET /tool-instances/:id/resharpening-history
+Access: Owner, Admin; approved read-only roles.
+
+Return paginated history.
+
+If refurbishment differs materially from resharpening, use a distinct event type or shared service-history model with clear semantics.
+
+============================================================
+12. TOOL INSTANCE HISTORY
+============================================================
+
+Provide:
+
+GET /tool-instances/:id/history
+
+History may include:
+- Registration
+- Condition changes
+- Status changes
+- Life consumption
+- Life adjustments
+- Resharpening
+- Refurbishment
+- Retirement/loss
+- Future production allocation/release events
+
+Requirements:
+- Paginated.
+- Chronological order clearly documented.
+- Each event has type and timestamp.
+- Preserve original events.
+- Do not fabricate future allocation events.
+- Tenant-safe.
+- Avoid exposing unrelated internal metadata.
+
+If a unified endpoint is impractical, implement separate history endpoints and document the choice.
+
+============================================================
+13. HISTORY DATABASE DESIGN
+============================================================
+
+Consider these models:
+
+ToolLifeTransaction:
+- id
+- companyId
+- toolInstanceId
+- transactionType
+- quantityHours / adjustmentHours using precise Decimal
+- previousRemainingLifeHours
+- newRemainingLifeHours
+- reason
+- reference
+- sourceType (MANUAL, PRODUCTION, RESHARPENING, ADJUSTMENT)
+- sourceId nullable for future production event linkage
+- actorUserId
+- createdAt
+
+ToolConditionHistory:
+- id
+- companyId
+- toolInstanceId
+- previousCondition
+- newCondition
+- reason
+- actorUserId
+- createdAt
+
+ToolStatusHistory:
+- id
+- companyId
+- toolInstanceId
+- previousStatus
+- newStatus
+- reason
+- actorUserId
+- createdAt
+
+ToolResharpeningRecord:
+- id
+- companyId
+- toolInstanceId
+- serviceDate
+- serviceProvider
+- cost Decimal
+- currencyCode
+- lifeRestoredHours Decimal nullable
+- conditionAfter
+- reason
+- notes
+- actorUserId
+- createdAt
+
+Do not create redundant tables if a suitable event model already exists. Choose a maintainable design.
+
+Historical records should be append-only through normal application permissions. Corrections should preferably use compensating events rather than rewriting history.
+
+============================================================
+14. DUPLICATE PREVENTION
+============================================================
+
+Suggested uniqueness:
+- toolCode: unique per company.
+- instanceCode: unique per company.
+- serialNumber: unique per company when supplied if business confirms this rule.
+- manufacturerPartNumber: not necessarily unique.
+- toolName: not necessarily unique.
+
+Use database constraints for concurrency safety. Never enforce uniqueness across tenants. Document final policy.
+
+============================================================
+15. VALIDATION
+============================================================
+
+Use Zod 4 and existing conventions.
+
+Validate:
+- UUID route IDs
+- toolName required, trimmed
+- toolType/category controlled values
+- manufacturer/part number lengths
+- specification structure by tool type
+- dimensions in mm
+- RPM positive
+- flute count positive integer where applicable
+- purchaseCost non-negative Decimal
+- currency code
+- condition/status controlled values
+- expected/remaining life valid non-negative Decimal
+- consumedHours positive
+- adjustment amount/type
+- resharpening dates and life restoration
+- pagination/sorting allowlists
+- date range validation
+
+Rules:
+- Remaining life cannot be negative.
+- Consumed life must be positive.
+- No arbitrary negative consumption.
+- Every life update must create history.
+- General PATCH cannot change life totals.
+- Reject mass assignment.
+- Never accept companyId, generated codes, actor IDs or internal history fields from client.
+
+============================================================
+16. DATABASE SECURITY AND MULTI-TENANCY
+============================================================
+
+Every Tool Definition, Tool Instance and history record must include companyId or be tenant-scoped through a secure relation with equivalent database enforcement.
+
+Requirements:
+- Enable and FORCE RLS on tenant-owned tables.
+- Use app.current_company_id policies following existing conventions.
+- Add company-scoped indexes and unique constraints.
+- Use existing tenant transaction helper for all reads/writes.
+- companyId comes only from authenticated tenant context.
+- Never use unrestricted systemPrisma.
+- Runtime role gets only required DML grants.
+- No runtime DDL, BYPASSRLS or superuser.
+- Preserve database role separation.
+- Ensure ToolInstance references a Tool Definition in the same company.
+- Ensure history records reference an instance in the same company.
+- Use tenant-consistent foreign keys/composite constraints where feasible.
+- Test with at least two companies.
+- Never modify applied migrations.
+- Never reset database or delete existing data.
+
+Life consumption/history insertion must be atomic. Use transaction locking or conditional updates to prevent concurrent requests consuming the same remaining life incorrectly.
+
+============================================================
+17. PERMISSIONS
+============================================================
+
+Suggested permissions:
+- tool:read
+- tool:create
+- tool:update
+- tool:archive
+- tool:manage-instances
+- tool:manage-condition
+- tool:record-usage
+- tool:manage-life
+- tool:manage-resharpening
+
+Suggested assignment:
+- Owner: all
+- Admin: all, subject to existing hierarchy
+- Programmer / Planner: read
+- Shop Floor IC: read; operational usage reporting only when approved and integrated later
+- QC: none by default
+- Dispatch / Billing: none by default
+
+Inspect current permission seed data first. Do not change numeric role IDs. Do not silently grant Shop Floor IC permission to manually alter tool life. Document final matrix.
+
+============================================================
+18. MODULE STRUCTURE
+============================================================
+
+Follow existing patterns. Suggested:
+
+src/modules/tools/
+  tools.routes.ts
+  tools.controller.ts
+  tools.service.ts
+  tools.repository.ts
+  tools.schemas.ts
+  tools.types.ts
+
+If instance lifecycle becomes substantial, separate it cleanly under src/modules/tool-instances/.
+
+Update route registration, Prisma schema, migrations, permissions, tests and docs.
+
+Responsibilities:
+- Routes: HTTP methods and middleware
+- Controller: HTTP handling
+- Service: business rules and transactions
+- Repository: database access
+- Schemas: Zod validation
+- Types: module types
+
+Keep business logic out of controllers. Avoid duplicate abstractions.
+
+============================================================
+19. AUTOMATED TEST REQUIREMENTS
+============================================================
+
+Use Vitest and Supertest. Use real PostgreSQL integration tests for RLS, constraints and concurrent life updates.
+
+TOOL DEFINITION:
+- Owner/Admin can create.
+- Unauthorized roles denied.
+- Code generated by backend.
+- Client cannot set companyId/code.
+- Invalid type/specifications rejected.
+- Concurrent creation cannot duplicate codes.
+- Duplicate policy works.
+- Definitions tenant-isolated.
+
+TOOL INSTANCE:
+- Owner/Admin can register.
+- Instance must reference same-company active definition.
+- Client cannot set companyId or generated code.
+- Life validation works.
+- Multiple instances can reference one definition.
+- Cross-tenant definition reference rejected.
+- List pagination/filter works.
+- Details return correct parent.
+- Archived definition cannot receive new instances.
+
+CONDITION/STATUS:
+- Valid transitions succeed.
+- Invalid transitions rejected.
+- Actor/reason/time recorded.
+- Damaged/retired/lost/under-resharpening cannot be allocated later.
+- IN_USE cannot be set arbitrarily once allocation exists.
+
+LIFE:
+- Consumption decreases remaining life correctly.
+- Zero/negative consumption rejected.
+- Remaining life cannot go below zero.
+- Over-consumption follows documented policy.
+- Adjustment creates history.
+- Concurrent consumption cannot overdraw life.
+- General PATCH cannot modify life totals.
+- Cross-tenant life updates rejected.
+- Duplicate source event cannot be processed twice when idempotency is implemented.
+
+RESHARPENING:
+- Record created correctly.
+- Life restoration follows documented formula.
+- Previous history preserved.
+- Invalid/retired instance cannot be resharpened.
+- Concurrent update safe.
+- Condition/status follow documented workflow.
+
+HISTORY:
+- Pagination works.
+- Ordinary runtime operations cannot modify/delete historical records.
+- Events belong to correct tenant and instance.
+
+DATABASE:
+- RLS blocks cross-company reads/writes.
+- FORCE RLS remains enabled.
+- Runtime role cannot bypass RLS.
+- No unrestricted database access introduced.
+
+Do not weaken existing tests to make the suite pass.
+
+============================================================
+20. DOCUMENTATION AND POSTMAN
+============================================================
+
+Create:
+docs/TOOL_MODULE_API.md
+TOOL_MODULE_POSTMAN_TESTING_GUIDE.md
+
+Document:
+- Tool Definition vs Tool Instance
+- Every implemented endpoint
+- Method/path/purpose/permissions
+- Query parameters
+- Request/response schemas
+- Tool type and specification formats
+- Code generation
+- Instance lifecycle
+- Condition/status transitions
+- Life calculation rules
+- Resharpening rules
+- Duplicate policy
+- Tenant isolation
+- Error responses
+- Postman examples
+- Test coverage
+
+Update existing API development tracker. Do not reuse API IDs. Do not mark hypothetical endpoints implemented or tested.
+
+============================================================
+21. FINAL VERIFICATION
+============================================================
+
+Run:
+
+npx prisma validate
+npm run typecheck
+npm run lint
+npm run build
+npm run test
+
+Also run focused Tool and Tool Instance integration tests.
+
+Verify existing authentication, WebAuthn/device management, sessions, company APIs, user APIs, customer APIs if implemented, machine APIs if implemented, and RLS.
+
+Report actual test totals. Do not claim tests passed if skipped.
+
+============================================================
+22. IMPLEMENTATION RULES
+============================================================
+
+1. Work only in existing sw-erp-backend.
+2. Inspect architecture before coding.
+3. Reuse existing patterns.
+4. Do not create a second auth/RBAC system.
+5. Do not modify applied migrations.
+6. Do not reset database.
+7. Do not delete existing data.
+8. Do not weaken RLS or database role separation.
+9. Do not use unrestricted systemPrisma.
+10. Do not trust client-supplied companyId.
+11. Do not physically delete tools, instances or history through normal CRUD.
+12. Do not allow untracked life edits.
+13. Do not fabricate production allocation/usage events.
+14. Do not implement production operation allocation in this task.
+15. Do not modify frontend.
+16. Keep code typed, modular and testable.
+17. Update docs and API tracker.
+18. Stop and report if a critical schema/business decision is unclear.
+
+============================================================
+23. IMPLEMENTATION SEQUENCE
+============================================================
+
+Step 1: Inspect architecture and prepare Tool module plan.
+Step 2: Implement Tool Definition model, migration, RLS and permissions.
+Step 3: Implement Tool Definition create/list/get/update/archive APIs.
+Step 4: Implement Tool Instance model and register/list/get/update/archive APIs.
+Step 5: Implement condition and status history.
+Step 6: Implement life tracking and atomic life transactions.
+Step 7: Implement resharpening/refurbishment records and rules.
+Step 8: Add comprehensive tests.
+Step 9: Update API tracker, Postman guide and master documentation.
+Step 10: Run full verification and report results.
+
+Do not start Inventory or Production Planning modules in this task.
+
+============================================================
+24. EXPECTED FINAL REPORT
+============================================================
+
+Report:
+- Implementation summary
+- Files created and modified
+- Prisma models and migrations
+- RLS policies, indexes and constraints
+- Permissions added
+- APIs implemented
+- Tool Definition and Tool Instance design
+- Code generation strategy
+- Condition/status lifecycle
+- Life calculation and concurrency strategy
+- Resharpening implementation
+- Tests added and actual results
+- Documentation updated
+- Known limitations
+- Decisions requiring approval
+
+Complete and verify Tool Management only.
+
+END OF TOOL MANAGEMENT API SPECIFICATION

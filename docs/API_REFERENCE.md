@@ -15,6 +15,9 @@ This document describes every REST API endpoint currently implemented in the Sin
 7. [Sessions Endpoints (`/api/v1/sessions`)](#7-sessions-endpoints-apiv1sessions)
 8. [Companies Endpoints (`/api/v1/companies`)](#8-companies-endpoints-apiv1companies)
 9. [Users Endpoints (`/api/v1/users`)](#9-users-endpoints-apiv1users)
+10. [Customers Endpoints (`/api/v1/customers`)](#10-customers-endpoints-apiv1customers)
+11. [Machines & Maintenance Endpoints (`/api/v1/machines`)](#11-machines--maintenance-endpoints-apiv1machines)
+12. [Tools Endpoints (`/api/v1/tools`)](#12-tools-endpoints-apiv1tools)
 
 ---
 
@@ -990,3 +993,45 @@ Every protected ERP route validates:
 }
 ```
 - **Errors**: `400` (inactive target), `401`, `403` (caller not active Owner or target is Admin), `404` (target/company not found), `409` (self-transfer, target already Owner, email conflict), `422`.
+
+---
+
+## 10. Customers Endpoints (`/api/v1/customers`)
+
+All customer endpoints require `authenticate` (`erp_access` JWT) + `resolveCompany` and enforce PostgreSQL `FORCE ROW LEVEL SECURITY` (`customers`, `company_sequences`). See [CUSTOMER_MODULE_API.md](file:///c:/single-window-erp/sw-erp-backend/docs/CUSTOMER_MODULE_API.md) for full schemas and examples.
+
+- `POST /api/v1/customers` — Roles `1, 2` (`201 Created`): Creates a customer with concurrency-safe per-company `customerCode` (`CUST-000001`, ...), normalizes GSTIN/PAN/email, enforces per-company GSTIN uniqueness (`409`), and rejects client `companyId`/`customerCode` (`422`).
+- `GET /api/v1/customers` — Roles `1, 2, 3, 6` (`200 OK`): Paginated list (`page`, `limit`, `search`, `status` default `ACTIVE` / `INACTIVE` / `ALL`, `customerType`, `city`, `state`, `gstin`, `sortBy`, `sortOrder`).
+- `GET /api/v1/customers/:id` — Roles `1, 2, 3, 6` (`200 OK`): Full customer details including `billingAddress`, `shippingAddress`, and audit fields (`404` if missing or owned by another tenant).
+- `PATCH /api/v1/customers/:id` — Roles `1, 2` (`200 OK`): Partial update (`400` on empty `{}` body, `409` on duplicate GSTIN, `422` on immutable fields like `customerCode`/`companyId`).
+- `DELETE /api/v1/customers/:id` — Roles `1, 2` (`200 OK`): Soft-archives (`status = "INACTIVE"`, `archivedAt = NOW()`) without physical deletion; idempotent.
+
+---
+
+## 11. Machines & Maintenance Endpoints (`/api/v1/machines`)
+
+All machine and maintenance endpoints require `authenticate` (`erp_access` JWT) + `resolveCompany` and enforce PostgreSQL `FORCE ROW LEVEL SECURITY` (`machines`, `machine_status_history`, `machine_maintenance_records`, `company_sequences`). See [MACHINE_MODULE_API.md](file:///c:/single-window-erp/sw-erp-backend/docs/MACHINE_MODULE_API.md) for full schemas, specification structure, and workflow rules.
+
+- `POST /api/v1/machines` — Roles `1, 2` (`201 Created`): Registers a machine with concurrency-safe per-company `machineCode` (`MCH-000001`, ...), validated `specifications` JSONB, non-negative decimal `purchaseCost`, calendar date ordering checks, case-insensitive per-company `serialNumber` uniqueness (`409`), and initial `ACTIVE` status history entry.
+- `GET /api/v1/machines` — Roles `1, 2, 3` (`200 OK`): Paginated machine list (`page`, `limit`, `search`, `machineType`, `machineCategory`, `manufacturer`, `locationName`, `status`, `includeArchived`, `sortBy`, `sortOrder`), excluding archived machines by default.
+- `GET /api/v1/machines/:id` — Roles `1, 2, 3` (`200 OK`): Full machine details including specifications and `maintenanceSummary` (included only when actual maintenance records exist).
+- `PATCH /api/v1/machines/:id` — Roles `1, 2` (`200 OK`): Partial metadata/specification update (merges `specifications` sub-keys; rejects `status`, `machineCode`, `companyId`).
+- `DELETE /api/v1/machines/:id` — Roles `1, 2` (`200 OK`): Soft-archives (`status = "INACTIVE"`, `archivedAt = NOW()`), preserving `machineCode`, status history, and maintenance history; idempotent.
+- `PATCH /api/v1/machines/:id/restore` — Roles `1, 2` (`200 OK`): Restores an archived/inactive machine to `ACTIVE` (`409` if `DECOMMISSIONED`).
+- `PATCH /api/v1/machines/:id/status` — Roles `1, 2` (`200 OK`): Controlled lifecycle status workflow (`ACTIVE`, `INACTIVE`, `UNDER_MAINTENANCE`, `BREAKDOWN`, `DECOMMISSIONED`), requiring `reason` for `BREAKDOWN`, `UNDER_MAINTENANCE`, and `DECOMMISSIONED` and appending immutable `machine_status_history`.
+- `GET /api/v1/machines/:id/status-history` — Roles `1, 2, 3` (`200 OK`): Paginated audit log of machine status changes.
+- `POST /api/v1/machines/:id/maintenance` — Roles `1, 2` (`201 Created`): Logs `PREVENTIVE`, `BREAKDOWN`, `REPAIR`, `INSPECTION`, or `OTHER` maintenance without altering `machines.status` silently.
+- `GET /api/v1/machines/:id/maintenance` — Roles `1, 2, 3` (`200 OK`): Paginated maintenance history with type, status, and date-range filters.
+- `GET /api/v1/machines/:id/maintenance/:maintenanceId` — Roles `1, 2, 3` (`200 OK`): Single maintenance record scoped to both tenant and `:id`.
+- `PATCH /api/v1/machines/:id/maintenance/:maintenanceId` — Roles `1, 2` (`200 OK`): Updates `OPEN` / `IN_PROGRESS` records (`COMPLETED` / `CANCELLED` records are immutable).
+
+---
+
+## 12. Tools Endpoints (`/api/v1/tools`)
+
+All tool endpoints require `authenticate` (`erp_access` JWT) + `resolveCompany` and enforce PostgreSQL `FORCE ROW LEVEL SECURITY` across `tools`, `tool_allocations`, and `tool_history`. Each row in `tools` represents one individual physical cutting tool (`TOOL-000001`, ...). See [TOOL_MODULE_API.md](file:///c:/single-window-erp/sw-erp-backend/docs/TOOL_MODULE_API.md) for full schemas and lifecycle rules.
+
+- `POST /api/v1/tools`, `GET /api/v1/tools`, `GET /api/v1/tools/:id`, `PATCH /api/v1/tools/:id`, `DELETE /api/v1/tools/:id` — Individual physical tool (`TOOL-000001`) CRUD, filterable search (`subType`, `isoGroup`, `lifeStatus`), and soft-retirement (`status = "RETIRED"`).
+- `PATCH /api/v1/tools/:id/condition`, `PATCH /api/v1/tools/:id/status` — Audited condition and lifecycle status transitions (`IN_USE` blocked from manual assignment).
+- `POST /api/v1/tools/:id/life/consume`, `POST /api/v1/tools/:id/life/adjustments`, `GET /api/v1/tools/:id/life/history` — Row-locked (`FOR UPDATE`) atomic decimal life consumption (with `sourceId` idempotency) and manual adjustments.
+- `POST /api/v1/tools/:id/resharpening`, `GET /api/v1/tools/:id/resharpening-history`, `GET /api/v1/tools/:id/history` — Resharpening/refurbishment logs (with additive `lifeRestoredHours`) and unified paginated tool timeline (`tool_history`).
