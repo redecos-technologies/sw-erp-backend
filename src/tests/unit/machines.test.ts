@@ -32,38 +32,69 @@ import {
 } from '../../modules/machines/machines.schemas.js';
 import * as machinesService from '../../modules/machines/machines.service.js';
 
+function makeValidCreatePayload(overrides: Partial<Record<string, unknown>> = {}) {
+  return {
+    machineCode: 'VMC-01',
+    machineName: 'VMC-01 (Haas VF-2SS)',
+    machineSubtype: 'VMC' as const,
+    manufacturer: 'Haas',
+    model: 'VF-2SS',
+    shopFloorBay: 'Floor 1 - Bay A',
+    operationalStatus: 'ACTIVE' as const,
+    axesConfiguration: 'THREE_AXIS' as const,
+    xTravelMm: 762,
+    yTravelMm: 406,
+    zTravelMm: 508,
+    maxWorkpieceWeightKg: 1361,
+    maxSpindleRpm: 12000,
+    spindlePowerKw: 22.4,
+    spindleTaper: 'BT40' as const,
+    atcCapacity: 30,
+    coolantTypes: ['FLOOD', 'THROUGH_SPINDLE_TSC'] as const,
+    controllerBrand: 'HAAS' as const,
+    controllerModel: 'NGC',
+    hourlyRate: 1350,
+    ...overrides,
+  };
+}
+
 function makeMachineRow(overrides: Partial<Record<string, unknown>> = {}) {
-  const now = new Date('2026-11-28T10:00:00.000Z');
+  const now = new Date('2026-12-04T10:00:00.000Z');
   return {
     id: randomUUID(),
     companyId: randomUUID(),
-    machineCode: 'MCH-000001',
-    machineName: 'VMC Machine 01',
-    machineType: 'VMC',
-    machineCategory: 'MILLING',
+    machineCode: 'MCH-00001',
+    machineName: 'VMC-01 (Haas VF-2SS)',
+    machineSubtype: 'VMC',
     manufacturer: 'Haas',
-    model: 'VF-2',
-    serialNumber: 'SN12345',
-    description: 'Vertical machining center',
-    specifications: {
-      schemaVersion: 1,
-      axes: 3,
-      xTravelMm: 762,
-      yTravelMm: 406,
-      zTravelMm: 508,
-      spindleMaxRpm: 8100,
-    },
-    locationName: 'Production Floor 1',
+    model: 'VF-2SS',
+    shopFloorBay: 'Floor 1 - Bay A',
+    operationalStatus: 'ACTIVE',
+    axesConfiguration: 'THREE_AXIS',
+    xTravelMm: 762,
+    yTravelMm: 406,
+    zTravelMm: 508,
+    tableLengthMm: 914,
+    tableWidthMm: 457,
+    maxWorkpieceWeightKg: 1361,
+    maxSpindleRpm: 12000,
+    spindlePowerKw: new Prisma.Decimal('22.40'),
+    spindleTaper: 'BT40',
+    atcCapacity: 30,
+    coolantTypes: ['FLOOD', 'THROUGH_SPINDLE_TSC'],
+    controllerBrand: 'HAAS',
+    controllerModel: 'NGC',
+    hourlyRate: new Prisma.Decimal('1350.00'),
+    serialNumber: 'SN-VF2SS-01',
     purchaseDate: new Date('2024-12-20T00:00:00.000Z'),
-    installationDate: new Date('2025-01-10T00:00:00.000Z'),
-    commissioningDate: new Date('2025-01-15T00:00:00.000Z'),
-    warrantyStartDate: new Date('2025-01-15T00:00:00.000Z'),
-    warrantyEndDate: new Date('2027-01-14T00:00:00.000Z'),
-    purchaseReference: 'PO-2024-009',
+    installDate: new Date('2025-01-10T00:00:00.000Z'),
+    warrantyStart: new Date('2025-01-15T00:00:00.000Z'),
+    warrantyEnd: new Date('2027-01-14T00:00:00.000Z'),
     purchaseCost: new Prisma.Decimal('4500000.00'),
     currencyCode: 'INR',
-    status: 'ACTIVE',
     notes: 'Primary production machine',
+    customAttributes: {},
+    specIncomplete: false,
     archivedAt: null,
     createdById: randomUUID(),
     updatedById: randomUUID(),
@@ -74,7 +105,7 @@ function makeMachineRow(overrides: Partial<Record<string, unknown>> = {}) {
 }
 
 function makeMaintenanceRow(overrides: Partial<Record<string, unknown>> = {}) {
-  const now = new Date('2026-11-28T10:00:00.000Z');
+  const now = new Date('2026-12-04T10:00:00.000Z');
   return {
     id: randomUUID(),
     companyId: randomUUID(),
@@ -100,7 +131,7 @@ function makeMaintenanceRow(overrides: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-describe('Machine Module — Schemas, RBAC & Service Logic', () => {
+describe('CNC Machine Master Module — Schemas, RBAC & Service Logic', () => {
   const companyId = randomUUID();
   const userId = randomUUID();
 
@@ -120,106 +151,119 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
   }
 
   describe('Zod schemas', () => {
-    it('validates and normalizes createMachine payload cleanly', () => {
-      const parsed = createMachineBodySchema.parse({
-        machineName: '  Haas VF-2SS  ',
-        machineType: 'VMC',
-        currencyCode: 'inr',
-        purchaseCost: '4500000.00',
-        installationDate: '2025-01-10',
-        commissioningDate: '2025-01-15',
-        specifications: {
-          axes: 3,
-          spindleMaxRpm: 12000,
-        },
-      });
+    it('validates and normalizes 5-group createMachine payload cleanly', () => {
+      const parsed = createMachineBodySchema.parse(
+        makeValidCreatePayload({
+          machineName: '  VMC-01 (Haas VF-2SS)  ',
+          coolantTypes: ['FLOOD', 'THROUGH_SPINDLE_TSC', 'FLOOD'],
+          serialNumber: '   ',
+          currencyCode: 'inr',
+          purchaseCost: '4500000.00',
+          purchaseDate: '2024-12-20',
+          installDate: '2025-01-10',
+          warrantyStart: '2025-01-15',
+          warrantyEnd: '2027-01-14',
+        }),
+      );
 
-      expect(parsed.machineName).toBe('Haas VF-2SS');
+      expect(parsed.machineName).toBe('VMC-01 (Haas VF-2SS)');
+      expect(parsed.coolantTypes).toEqual(['FLOOD', 'THROUGH_SPINDLE_TSC']);
+      expect(parsed.serialNumber).toBeNull();
+      expect(parsed.spindlePowerKw).toBe('22.4');
+      expect(parsed.hourlyRate).toBe('1350');
       expect(parsed.currencyCode).toBe('INR');
       expect(parsed.purchaseCost).toBe('4500000.00');
-      expect(parsed.specifications?.axes).toBe(3);
     });
 
-    it('rejects invalid machine types, unknown specs, bad dates, invalid ordering, and mass assignment', () => {
+    it('rejects invalid enums, missing coolants, negative/zero numbers, bad dates, and mass assignment', () => {
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'ROCKET_PRINTER',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ machineSubtype: 'CNC_LATHE' })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          specifications: { unknownSpec: 99 },
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ axesConfiguration: 'SIX_AXIS' })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          purchaseCost: '-100.00',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ spindleTaper: 'BT60' })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          purchaseDate: '2025-02-30',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ coolantTypes: [] })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          installationDate: '2025-02-10',
-          commissioningDate: '2025-02-01',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ xTravelMm: 0 })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          warrantyStartDate: '2026-01-10',
-          warrantyEndDate: '2025-12-31',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ xTravelMm: 762.5 })),
       ).toThrow();
 
       expect(() =>
-        createMachineBodySchema.parse({
-          machineName: 'M1',
-          machineType: 'VMC',
-          companyId: randomUUID(),
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ spindlePowerKw: 0 })),
       ).toThrow();
 
       expect(() =>
-        updateMachineBodySchema.parse({
-          status: 'BREAKDOWN',
-        }),
+        createMachineBodySchema.parse(makeValidCreatePayload({ atcCapacity: 0 })),
       ).toThrow();
+
+      expect(() =>
+        createMachineBodySchema.parse(makeValidCreatePayload({ hourlyRate: -10 })),
+      ).toThrow();
+
+      expect(() =>
+        createMachineBodySchema.parse(
+          makeValidCreatePayload({ purchaseDate: '2025-02-10', installDate: '2025-02-01' }),
+        ),
+      ).toThrow();
+
+      expect(() =>
+        createMachineBodySchema.parse(
+          makeValidCreatePayload({ warrantyStart: '2026-01-10', warrantyEnd: '2025-12-31' }),
+        ),
+      ).toThrow();
+
+      // Missing, empty, or whitespace-only machineCode must be rejected
+      expect(() =>
+        createMachineBodySchema.parse(makeValidCreatePayload({ machineCode: undefined })),
+      ).toThrow();
+      expect(() =>
+        createMachineBodySchema.parse(makeValidCreatePayload({ machineCode: '   ' })),
+      ).toThrow();
+
+      // Custom shop-floor codes (any convention/casing) are accepted without prefix restriction and trimmed cleanly
+      const customParsed = createMachineBodySchema.parse(
+        makeValidCreatePayload({ machineCode: '  makino-A51  ' }),
+      );
+      expect(customParsed.machineCode).toBe('makino-A51');
+
+      expect(() =>
+        createMachineBodySchema.parse(
+          makeValidCreatePayload({ companyId: randomUUID() }),
+        ),
+      ).toThrow();
+
+      // PATCH accepts non-empty machineCode and rejects whitespace-only machineCode
+      expect(updateMachineBodySchema.parse({ machineCode: 'CNC-02' }).machineCode).toBe('CNC-02');
+      expect(() => updateMachineBodySchema.parse({ machineCode: '   ' })).toThrow();
     });
 
-    it('enforces reason for BREAKDOWN/UNDER_MAINTENANCE/DECOMMISSIONED status transitions', () => {
+    it('enforces reason for BREAKDOWN and MAINTENANCE status transitions', () => {
       expect(() =>
-        updateMachineStatusBodySchema.parse({ status: 'BREAKDOWN' }),
+        updateMachineStatusBodySchema.parse({ operationalStatus: 'BREAKDOWN' }),
       ).toThrow();
       expect(() =>
-        updateMachineStatusBodySchema.parse({ status: 'UNDER_MAINTENANCE', reason: '  ' }),
-      ).toThrow();
-      expect(() =>
-        updateMachineStatusBodySchema.parse({ status: 'DECOMMISSIONED' }),
+        updateMachineStatusBodySchema.parse({
+          operationalStatus: 'MAINTENANCE',
+          reason: '  ',
+        }),
       ).toThrow();
 
       const valid = updateMachineStatusBodySchema.parse({
-        status: 'ACTIVE',
+        operationalStatus: 'ACTIVE',
       });
-      expect(valid.status).toBe('ACTIVE');
+      expect(valid.operationalStatus).toBe('ACTIVE');
     });
 
     it('validates maintenance payloads, date ranges, UUIDs, and list sorting allowlists', () => {
@@ -259,7 +303,9 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
     it('enforces read and write roles accurately', async () => {
       await expect(
         runAs(USER_ROLES.PROGRAMMER_PLANNER, () =>
-          machinesService.createMachine({ machineName: 'New VMC', machineType: 'VMC' }),
+          machinesService.createMachine(
+            createMachineBodySchema.parse(makeValidCreatePayload()),
+          ),
         ),
       ).rejects.toBeInstanceOf(ForbiddenError);
 
@@ -289,10 +335,13 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
       ).rejects.toBeInstanceOf(ForbiddenError);
     });
 
-    it('allocates MCH-000001 code, records initial status history, and maps duplicate serial number to ConflictError', async () => {
-      const createdRow = makeMachineRow({ companyId });
+    it('stores manual machineCode, checks case-insensitive conflict, records status history, and maps conflicts to ConflictError', async () => {
+      const createdRow = makeMachineRow({ companyId, machineCode: 'MAKINO-A51' });
       const txMock = {
-        $queryRaw: vi.fn().mockResolvedValue([{ last_value: 1n }]),
+        $queryRaw: vi.fn().mockResolvedValue([]),
+        machineAttributeDefinition: {
+          findMany: vi.fn().mockResolvedValue([]),
+        },
         machine: {
           create: vi.fn().mockResolvedValue(createdRow),
         },
@@ -316,15 +365,41 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
       );
 
       const created = await runAs(USER_ROLES.OWNER, () =>
-        machinesService.createMachine({
-          machineName: 'VMC Machine 01',
-          machineType: 'VMC',
-          serialNumber: 'SN12345',
-        }),
+        machinesService.createMachine(
+          createMachineBodySchema.parse(
+            makeValidCreatePayload({ machineCode: 'MAKINO-A51', serialNumber: 'SN-VF2SS-01' }),
+          ),
+        ),
       );
 
-      expect((created as { machineCode: string }).machineCode).toBe('MCH-000001');
+      expect((created as { machineCode: string }).machineCode).toBe('MAKINO-A51');
       expect(txMock.machineStatusHistory.create).toHaveBeenCalledTimes(1);
+
+      // Case-insensitive conflict pre-check
+      txMock.$queryRaw.mockResolvedValueOnce([{ id: createdRow.id, machine_code: 'MAKINO-A51' }]);
+      await expect(
+        runAs(USER_ROLES.ADMIN, () =>
+          machinesService.createMachine(
+            createMachineBodySchema.parse(makeValidCreatePayload({ machineCode: 'makino-a51' })),
+          ),
+        ),
+      ).rejects.toThrow(ConflictError);
+
+      // P2002 race fallback maps both machine_code index and serial_number
+      const p2002Code = new Prisma.PrismaClientKnownRequestError('Unique violation', {
+        code: 'P2002',
+        clientVersion: '7.10.1',
+        meta: { target: ['idx_machines_company_code_ci_unique'] },
+      });
+      hoistedMocks.withTenantTransaction.mockRejectedValueOnce(p2002Code);
+
+      await expect(
+        runAs(USER_ROLES.ADMIN, () =>
+          machinesService.createMachine(
+            createMachineBodySchema.parse(makeValidCreatePayload({ machineCode: 'MAKINO-A51' })),
+          ),
+        ),
+      ).rejects.toThrow(ConflictError);
 
       const p2002 = new Prisma.PrismaClientKnownRequestError('Unique violation', {
         code: 'P2002',
@@ -335,40 +410,38 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
 
       await expect(
         runAs(USER_ROLES.ADMIN, () =>
-          machinesService.createMachine({
-            machineName: 'Duplicate Serial VMC',
-            machineType: 'VMC',
-            serialNumber: 'SN12345',
-          }),
+          machinesService.createMachine(
+            createMachineBodySchema.parse(makeValidCreatePayload({ serialNumber: 'SN-VF2SS-01' })),
+          ),
         ),
       ).rejects.toThrow(ConflictError);
     });
 
-    it('rejects empty update, merges specifications, and checks combined DB dates on PATCH', async () => {
+    it('rejects empty update, checks combined DB dates and code conflicts on PATCH, and preserves fields', async () => {
       await expect(
         runAs(USER_ROLES.OWNER, () => machinesService.updateMachine(randomUUID(), {})),
       ).rejects.toBeInstanceOf(BadRequestError);
 
       const existingRow = makeMachineRow({
         companyId,
-        installationDate: new Date('2025-01-10T00:00:00.000Z'),
+        machineCode: 'VMC-01',
+        purchaseDate: new Date('2025-01-10T00:00:00.000Z'),
       });
       const updatedRow = makeMachineRow({
         ...existingRow,
-        specifications: {
-          schemaVersion: 1,
-          xTravelMm: 762,
-          yTravelMm: 406,
-          zTravelMm: 508,
-          spindleMaxRpm: 8100,
-          toolMagazineCapacity: 24,
-        },
+        machineCode: 'CNC-02',
+        atcCapacity: 40,
       });
 
       const txMock = {
+        $queryRaw: vi
+          .fn()
+          .mockResolvedValueOnce([{ id: randomUUID(), machine_code: 'CONFLICT-99' }])
+          .mockResolvedValueOnce([]),
         machine: {
           findFirst: vi
             .fn()
+            .mockResolvedValueOnce(existingRow)
             .mockResolvedValueOnce(existingRow)
             .mockResolvedValueOnce(existingRow)
             .mockResolvedValueOnce(updatedRow),
@@ -379,42 +452,38 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
         async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock),
       );
 
-      // Trying to set commissioningDate earlier than DB installationDate fails
       await expect(
         runAs(USER_ROLES.OWNER, () =>
           machinesService.updateMachine(existingRow.id, {
-            commissioningDate: '2025-01-01',
+            installDate: '2025-01-01',
           }),
         ),
       ).rejects.toBeInstanceOf(BadRequestError);
 
-      // Merging specifications keeps existing travel dims, removes axes (null), sets toolMagazineCapacity
-      await runAs(USER_ROLES.OWNER, () =>
+      await expect(
+        runAs(USER_ROLES.OWNER, () =>
+          machinesService.updateMachine(existingRow.id, {
+            machineCode: 'conflict-99',
+          }),
+        ),
+      ).rejects.toThrow(ConflictError);
+
+      const saved = await runAs(USER_ROLES.OWNER, () =>
         machinesService.updateMachine(existingRow.id, {
-          specifications: { axes: null, toolMagazineCapacity: 24 },
+          machineCode: 'CNC-02',
+          atcCapacity: 40,
         }),
       );
-
-      const updateCall = txMock.machine.updateMany.mock.calls[0]?.[0] as {
-        data: { specifications: Record<string, unknown> };
-      };
-      expect(updateCall.data.specifications).toEqual({
-        schemaVersion: 1,
-        xTravelMm: 762,
-        yTravelMm: 406,
-        zTravelMm: 508,
-        spindleMaxRpm: 8100,
-        toolMagazineCapacity: 24,
-      });
+      expect((saved as { atcCapacity: number }).atcCapacity).toBe(40);
+      expect((saved as { machineCode: string }).machineCode).toBe('CNC-02');
     });
 
-    it('enforces lifecycle transition rules and blocks restoring DECOMMISSIONED machines', async () => {
-      const inactiveRow = makeMachineRow({ companyId, status: 'INACTIVE', archivedAt: new Date() });
-      const decommRow = makeMachineRow({ companyId, status: 'DECOMMISSIONED' });
+    it('rejects restoring unarchived machines and rejects same-status updates', async () => {
+      const activeRow = makeMachineRow({ companyId, operationalStatus: 'ACTIVE', archivedAt: null });
 
       const txMock = {
         machine: {
-          findFirst: vi.fn().mockResolvedValueOnce(inactiveRow).mockResolvedValueOnce(decommRow),
+          findFirst: vi.fn().mockResolvedValueOnce(activeRow).mockResolvedValueOnce(activeRow),
         },
       };
       hoistedMocks.withTenantTransaction.mockImplementation(
@@ -423,25 +492,24 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
 
       await expect(
         runAs(USER_ROLES.OWNER, () =>
-          machinesService.updateMachineStatus(inactiveRow.id, {
-            status: 'BREAKDOWN',
-            reason: 'Invalid direct transition',
+          machinesService.updateMachineStatus(activeRow.id, {
+            operationalStatus: 'ACTIVE',
+            reason: 'No-op',
           }),
         ),
-      ).rejects.toBeInstanceOf(ConflictError);
+      ).rejects.toBeInstanceOf(BadRequestError);
 
       await expect(
-        runAs(USER_ROLES.OWNER, () => machinesService.restoreMachine(decommRow.id)),
+        runAs(USER_ROLES.OWNER, () => machinesService.restoreMachine(activeRow.id)),
       ).rejects.toBeInstanceOf(ConflictError);
     });
 
-    it('blocks editing COMPLETED maintenance records and creating maintenance on DECOMMISSIONED machines', async () => {
-      const decommRow = makeMachineRow({ companyId, status: 'DECOMMISSIONED' });
+    it('blocks editing COMPLETED maintenance records and returns NotFound for missing machines', async () => {
       const completedMaint = makeMaintenanceRow({ companyId, status: 'COMPLETED' });
 
       const txMock = {
         machine: {
-          findFirst: vi.fn().mockResolvedValueOnce(decommRow).mockResolvedValueOnce(null),
+          findFirst: vi.fn().mockResolvedValueOnce(null),
         },
         machineMaintenance: {
           findFirst: vi.fn().mockResolvedValueOnce(completedMaint),
@@ -450,16 +518,6 @@ describe('Machine Module — Schemas, RBAC & Service Logic', () => {
       hoistedMocks.withTenantTransaction.mockImplementation(
         async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock),
       );
-
-      await expect(
-        runAs(USER_ROLES.OWNER, () =>
-          machinesService.createMaintenanceRecord(decommRow.id, {
-            maintenanceType: 'REPAIR',
-            title: 'Should fail',
-            status: 'OPEN',
-          }),
-        ),
-      ).rejects.toBeInstanceOf(ConflictError);
 
       await expect(
         runAs(USER_ROLES.OWNER, () =>

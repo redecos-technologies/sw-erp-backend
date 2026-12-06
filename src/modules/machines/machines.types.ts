@@ -1,55 +1,78 @@
-export const MACHINE_TYPES = [
+export const MACHINE_SUBTYPES = [
   'VMC',
   'HMC',
-  'CNC_MILLING',
-  'CNC_LATHE',
-  'WIRE_EDM',
-  'EDM',
-  'SURFACE_GRINDING',
-  'CYLINDRICAL_GRINDING',
-  'DRILLING',
-  'BORING',
-  'LASER_CUTTING',
-  'OTHER',
+  'FIVE_AXIS_MACHINING_CENTER',
+  'GANTRY_DOUBLE_COLUMN',
 ] as const;
 
-export type MachineType = (typeof MACHINE_TYPES)[number];
+export type MachineSubType = (typeof MACHINE_SUBTYPES)[number];
 
-export const MACHINE_CATEGORIES = [
-  'MILLING',
-  'TURNING',
-  'EDM',
-  'GRINDING',
-  'DRILLING',
-  'BORING',
-  'FABRICATION',
-  'OTHER',
-] as const;
-
-export type MachineCategory = (typeof MACHINE_CATEGORIES)[number];
-
-export const MACHINE_STATUS = {
+export const MACHINE_OPERATIONAL_STATUS = {
   ACTIVE: 'ACTIVE',
-  INACTIVE: 'INACTIVE',
-  UNDER_MAINTENANCE: 'UNDER_MAINTENANCE',
+  MAINTENANCE: 'MAINTENANCE',
   BREAKDOWN: 'BREAKDOWN',
-  DECOMMISSIONED: 'DECOMMISSIONED',
 } as const;
 
-export type MachineStatus = (typeof MACHINE_STATUS)[keyof typeof MACHINE_STATUS];
+export type MachineOperationalStatus =
+  (typeof MACHINE_OPERATIONAL_STATUS)[keyof typeof MACHINE_OPERATIONAL_STATUS];
 
-export const MACHINE_STATUSES = [
-  MACHINE_STATUS.ACTIVE,
-  MACHINE_STATUS.INACTIVE,
-  MACHINE_STATUS.UNDER_MAINTENANCE,
-  MACHINE_STATUS.BREAKDOWN,
-  MACHINE_STATUS.DECOMMISSIONED,
+export const MACHINE_OPERATIONAL_STATUSES = [
+  MACHINE_OPERATIONAL_STATUS.ACTIVE,
+  MACHINE_OPERATIONAL_STATUS.MAINTENANCE,
+  MACHINE_OPERATIONAL_STATUS.BREAKDOWN,
 ] as const;
+
+export const MACHINE_AXES_CONFIGURATIONS = [
+  'THREE_AXIS',
+  'THREE_PLUS_ONE',
+  'FIVE_AXIS_SIMULTANEOUS',
+] as const;
+
+export type MachineAxesConfiguration = (typeof MACHINE_AXES_CONFIGURATIONS)[number];
+
+export const MACHINE_SPINDLE_TAPERS = [
+  'BT30',
+  'BT40',
+  'BT50',
+  'HSK_A63',
+  'HSK_A100',
+  'HSK_E40',
+  'CAT40',
+  'ISO30',
+] as const;
+
+export type MachineSpindleTaper = (typeof MACHINE_SPINDLE_TAPERS)[number];
+
+export const MACHINE_COOLANT_TYPES = [
+  'FLOOD',
+  'THROUGH_SPINDLE_TSC',
+  'AIR_BLAST',
+  'MQL_MIST',
+] as const;
+
+export type MachineCoolantType = (typeof MACHINE_COOLANT_TYPES)[number];
+
+export const MACHINE_CONTROLLER_BRANDS = [
+  'FANUC',
+  'SIEMENS',
+  'MITSUBISHI',
+  'HAAS',
+  'HEIDENHAIN',
+  'BROTHER',
+  'OTHER',
+] as const;
+
+export type MachineControllerBrand = (typeof MACHINE_CONTROLLER_BRANDS)[number];
 
 export const MACHINE_SORT_FIELDS = [
   'machineCode',
   'machineName',
-  'machineType',
+  'machineSubtype',
+  'axesConfiguration',
+  'maxSpindleRpm',
+  'spindlePowerKw',
+  'hourlyRate',
+  'operationalStatus',
   'createdAt',
   'updatedAt',
 ] as const;
@@ -82,27 +105,6 @@ export const MAINTENANCE_STATUSES = [
   MAINTENANCE_STATUS.CANCELLED,
 ] as const;
 
-export interface MachineSpecificationsDto {
-  schemaVersion: number;
-  axes?: number | null;
-  xTravelMm?: number | null;
-  yTravelMm?: number | null;
-  zTravelMm?: number | null;
-  spindleMaxRpm?: number | null;
-  tableSizeMm?: string | null;
-  maxWorkpieceWeightKg?: number | null;
-  controllerBrand?: string | null;
-  controllerModel?: string | null;
-  toolMagazineCapacity?: number | null;
-  chuckSizeMm?: number | null;
-  swingDiameterMm?: number | null;
-  maxTurningLengthMm?: number | null;
-  wireDiameterMm?: number | null;
-  powerRatingKw?: number | null;
-  coolantType?: string | null;
-  notes?: string | null;
-}
-
 export interface MachineMaintenanceSummaryDto {
   totalRecords: number;
   openCount: number;
@@ -115,40 +117,75 @@ export interface MachineListItemDto {
   id: string;
   machineCode: string;
   machineName: string;
-  machineType: MachineType;
-  machineCategory: MachineCategory | null;
+  machineSubtype: MachineSubType | null;
   manufacturer: string | null;
   model: string | null;
+  shopFloorBay: string | null;
+  operationalStatus: MachineOperationalStatus;
+  axesConfiguration: MachineAxesConfiguration | null;
+  xTravelMm: number | null;
+  yTravelMm: number | null;
+  zTravelMm: number | null;
+  tableLengthMm: number | null;
+  tableWidthMm: number | null;
+  maxWorkpieceWeightKg: number | null;
+  maxSpindleRpm: number | null;
+  spindlePowerKw: string | null;
+  spindleTaper: MachineSpindleTaper | null;
+  atcCapacity: number | null;
+  coolantTypes: MachineCoolantType[];
+  controllerBrand: MachineControllerBrand | null;
+  controllerModel: string | null;
+  hourlyRate: string | null;
   serialNumber: string | null;
-  locationName: string | null;
-  specifications: MachineSpecificationsDto | null;
-  status: MachineStatus;
+  customAttributes: Record<string, unknown>;
+  specIncomplete: boolean;
+  archivedAt: Date | null;
   createdAt: Date;
 }
 
 export interface MachineDetailDto {
   id: string;
   companyId: string;
+  // Group 1: Identity & Status
   machineCode: string;
   machineName: string;
-  machineType: MachineType;
-  machineCategory: MachineCategory | null;
+  machineSubtype: MachineSubType | null;
   manufacturer: string | null;
   model: string | null;
+  shopFloorBay: string | null;
+  operationalStatus: MachineOperationalStatus;
+  // Group 2: Kinematics & Envelope
+  axesConfiguration: MachineAxesConfiguration | null;
+  xTravelMm: number | null;
+  yTravelMm: number | null;
+  zTravelMm: number | null;
+  tableLengthMm: number | null;
+  tableWidthMm: number | null;
+  maxWorkpieceWeightKg: number | null;
+  // Group 3: Spindle, Tooling & Control
+  maxSpindleRpm: number | null;
+  spindlePowerKw: string | null;
+  spindleTaper: MachineSpindleTaper | null;
+  atcCapacity: number | null;
+  coolantTypes: MachineCoolantType[];
+  controllerBrand: MachineControllerBrand | null;
+  controllerModel: string | null;
+  // Group 4: Commercial Costing
+  hourlyRate: string | null;
+  // Group 5: Asset & Admin
   serialNumber: string | null;
-  description: string | null;
-  specifications: MachineSpecificationsDto | null;
-  locationName: string | null;
   purchaseDate: string | null;
-  installationDate: string | null;
-  commissioningDate: string | null;
-  warrantyStartDate: string | null;
-  warrantyEndDate: string | null;
-  purchaseReference: string | null;
+  installDate: string | null;
+  warrantyStart: string | null;
+  warrantyEnd: string | null;
   purchaseCost: string | null;
   currencyCode: string | null;
-  status: MachineStatus;
   notes: string | null;
+  // Group 6: Hybrid Custom Attributes
+  customAttributes: Record<string, unknown>;
+  // Lifecycle & audit metadata
+  specIncomplete: boolean;
   archivedAt: Date | null;
   createdById: string | null;
   updatedById: string | null;
@@ -161,8 +198,8 @@ export interface MachineStatusHistoryDto {
   id: string;
   companyId: string;
   machineId: string;
-  previousStatus: MachineStatus | null;
-  newStatus: MachineStatus;
+  previousStatus: MachineOperationalStatus | null;
+  newStatus: MachineOperationalStatus;
   reason: string | null;
   notes: string | null;
   changedById: string | null;

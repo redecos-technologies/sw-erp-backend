@@ -29,12 +29,23 @@ model Company {
   sessions           UserSession[]
   refreshTokens      RefreshToken[]
   customers               Customer[]
-  machines                Machine[]
-  machineStatusHistories  MachineStatusHistory[]
+  machines                    Machine[]
+  machineAttributeDefinitions MachineAttributeDefinition[]
+  machineFilterSets           MachineFilterSet[]
+  machineStatusHistories      MachineStatusHistory[]
   machineMaintenances     MachineMaintenance[]
   tools                   Tool[]
   toolAllocations         ToolAllocation[]
   toolHistories           ToolHistory[]
+  workOrders              WorkOrder[]
+  workOrderParts          WorkOrderPart[]
+  gstCacheEntries         GstCache[]
+  shiftDefinitions        ShiftDefinition[]
+  shiftTemplateSlots      ShiftWeeklyTemplateSlot[]
+  shiftSchedules          ShiftSchedule[]
+  qcSubmissions           QcSubmission[]
+  qcPieces                QcPiece[]
+  qcPieceInspections      QcPieceInspection[]
   companySequences        CompanySequence[]
 
   @@map("companies")
@@ -73,9 +84,13 @@ model User {
   refreshTokens      RefreshToken[]
   createdCustomers     Customer[]             @relation("CustomerCreatedBy")
   updatedCustomers     Customer[]             @relation("CustomerUpdatedBy")
-  createdMachines      Machine[]              @relation("MachineCreatedBy")
-  updatedMachines      Machine[]              @relation("MachineUpdatedBy")
-  machineStatusChanges MachineStatusHistory[] @relation("MachineStatusChangedBy")
+  createdMachines                    Machine[]                    @relation("MachineCreatedBy")
+  updatedMachines                    Machine[]                    @relation("MachineUpdatedBy")
+  createdMachineAttributeDefinitions MachineAttributeDefinition[] @relation("MachineAttrDefCreatedBy")
+  updatedMachineAttributeDefinitions MachineAttributeDefinition[] @relation("MachineAttrDefUpdatedBy")
+  createdMachineFilterSets           MachineFilterSet[]           @relation("MachineFilterSetCreatedBy")
+  updatedMachineFilterSets           MachineFilterSet[]           @relation("MachineFilterSetUpdatedBy")
+  machineStatusChanges               MachineStatusHistory[]       @relation("MachineStatusChangedBy")
   reportedMaintenances    MachineMaintenance[]     @relation("MaintenanceReportedBy")
   updatedMaintenances     MachineMaintenance[]     @relation("MaintenanceUpdatedBy")
   createdTools            Tool[]                   @relation("ToolCreatedBy")
@@ -84,6 +99,24 @@ model User {
   allocatedToolsTo        ToolAllocation[]         @relation("ToolAllocatedTo")
   toolHistoryEmployees    ToolHistory[]            @relation("ToolHistoryEmployee")
   toolHistoryPerformers   ToolHistory[]            @relation("ToolHistoryPerformer")
+  createdWorkOrders       WorkOrder[]              @relation("WorkOrderCreatedBy")
+  updatedWorkOrders       WorkOrder[]              @relation("WorkOrderUpdatedBy")
+  releasedWorkOrders      WorkOrder[]              @relation("WorkOrderReleasedBy")
+  cancelledWorkOrders     WorkOrder[]              @relation("WorkOrderCancelledBy")
+  createdWorkOrderParts   WorkOrderPart[]          @relation("WorkOrderPartCreatedBy")
+  updatedWorkOrderParts   WorkOrderPart[]          @relation("WorkOrderPartUpdatedBy")
+  createdGstCacheEntries  GstCache[]               @relation("GstCacheCreatedBy")
+  updatedGstCacheEntries  GstCache[]               @relation("GstCacheUpdatedBy")
+  createdShiftDefinitions ShiftDefinition[]        @relation("ShiftDefCreatedBy")
+  updatedShiftDefinitions ShiftDefinition[]        @relation("ShiftDefUpdatedBy")
+  createdShiftTemplates   ShiftWeeklyTemplateSlot[] @relation("ShiftTemplateCreatedBy")
+  updatedShiftTemplates   ShiftWeeklyTemplateSlot[] @relation("ShiftTemplateUpdatedBy")
+  createdShiftSchedules   ShiftSchedule[]          @relation("ShiftScheduleCreatedBy")
+  updatedShiftSchedules   ShiftSchedule[]          @relation("ShiftScheduleUpdatedBy")
+  createdQcSubmissions    QcSubmission[]           @relation("QcSubmissionCreatedBy")
+  updatedQcSubmissions    QcSubmission[]           @relation("QcSubmissionUpdatedBy")
+  inspectedQcPieces       QcPiece[]                @relation("QcPieceLastInspector")
+  qcPieceInspections      QcPieceInspection[]      @relation("QcPieceInspectionInspector")
 
   @@index([companyId])
   @@map("users")
@@ -325,9 +358,10 @@ model Customer {
   createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
-  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  createdBy User?   @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?   @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  company    Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy  User?       @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy  User?       @relation("CustomerUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  workOrders WorkOrder[]
 
   @@unique([companyId, id], map: "uq_customers_company_id_id")
   @@unique([companyId, customerCode], map: "uq_customers_company_code")
@@ -342,45 +376,122 @@ model Customer {
 }
 
 // ─────────────────────────────────────────────────────────────
-// machines — tenant-scoped manufacturing equipment master (RLS enabled)
+// machines — tenant-scoped CNC machining center master (RLS enabled)
 //
-// Custom SQL in Stage 2B migration:
+// Custom SQL in Stage 2B + Machine Master Spec Replacement migration:
 //   - Partial unique index idx_machines_company_serial_unique (WHERE serial_number IS NOT NULL)
-//   - CHECK constraints (chk_machines_type, chk_machines_category, chk_machines_status,
-//                        chk_machines_code_format, chk_machines_currency_format,
-//                        chk_machines_purchase_cost_non_negative, chk_machines_warranty_dates,
-//                        chk_machines_commissioning_date)
+//   - CHECK constraints for travel > 0, weight > 0, RPM > 0, spindle_power_kw > 0,
+//     atc_capacity >= 1, cardinality(coolant_types) >= 1, hourly_rate >= 0,
+//     code format ^MCH-[0-9]{5,}$, currency ^[A-Z]{3}$, date ordering, and complete specs
 //   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
 // ─────────────────────────────────────────────────────────────
 
+enum MachineSubType {
+  VMC
+  HMC
+  FIVE_AXIS_MACHINING_CENTER
+  GANTRY_DOUBLE_COLUMN
+
+  @@map("machine_sub_type")
+}
+
+enum MachineOperationalStatus {
+  ACTIVE
+  MAINTENANCE
+  BREAKDOWN
+
+  @@map("machine_operational_status")
+}
+
+enum MachineAxesConfiguration {
+  THREE_AXIS
+  THREE_PLUS_ONE
+  FIVE_AXIS_SIMULTANEOUS
+
+  @@map("machine_axes_configuration")
+}
+
+enum MachineSpindleTaper {
+  BT30
+  BT40
+  BT50
+  HSK_A63
+  HSK_A100
+  HSK_E40
+  CAT40
+  ISO30
+
+  @@map("machine_spindle_taper")
+}
+
+enum MachineCoolantType {
+  FLOOD
+  THROUGH_SPINDLE_TSC
+  AIR_BLAST
+  MQL_MIST
+
+  @@map("machine_coolant_type")
+}
+
+enum MachineControllerBrand {
+  FANUC
+  SIEMENS
+  MITSUBISHI
+  HAAS
+  HEIDENHAIN
+  BROTHER
+  OTHER
+
+  @@map("machine_controller_brand")
+}
+
 model Machine {
-  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId         String    @map("company_id") @db.Uuid
-  machineCode       String    @map("machine_code")
-  machineName       String    @map("machine_name")
-  machineType       String    @map("machine_type")
-  machineCategory   String?   @map("machine_category")
-  manufacturer      String?
-  model             String?
-  serialNumber      String?   @map("serial_number")
-  description       String?
-  specifications    Json?     @db.JsonB
-  locationName      String?   @map("location_name")
-  purchaseDate      DateTime? @map("purchase_date") @db.Date
-  installationDate  DateTime? @map("installation_date") @db.Date
-  commissioningDate DateTime? @map("commissioning_date") @db.Date
-  warrantyStartDate DateTime? @map("warranty_start_date") @db.Date
-  warrantyEndDate   DateTime? @map("warranty_end_date") @db.Date
-  purchaseReference String?   @map("purchase_reference")
-  purchaseCost      Decimal?  @map("purchase_cost") @db.Decimal(14, 2)
-  currencyCode      String?   @map("currency_code")
-  status            String    @default("ACTIVE")
-  notes             String?
-  archivedAt        DateTime? @map("archived_at") @db.Timestamptz()
-  createdById       String?   @map("created_by_id") @db.Uuid
-  updatedById       String?   @map("updated_by_id") @db.Uuid
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  id                   String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId            String                    @map("company_id") @db.Uuid
+  // Group 1: Identity & Status
+  machineCode          String                    @map("machine_code")
+  machineName          String                    @map("machine_name")
+  machineSubtype       MachineSubType?           @map("machine_subtype")
+  manufacturer         String?
+  model                String?
+  shopFloorBay         String?                   @map("shop_floor_bay")
+  operationalStatus    MachineOperationalStatus  @default(ACTIVE) @map("operational_status")
+  // Group 2: Kinematics & Envelope
+  axesConfiguration    MachineAxesConfiguration? @map("axes_configuration")
+  xTravelMm            Int?                      @map("x_travel_mm")
+  yTravelMm            Int?                      @map("y_travel_mm")
+  zTravelMm            Int?                      @map("z_travel_mm")
+  tableLengthMm        Int?                      @map("table_length_mm")
+  tableWidthMm         Int?                      @map("table_width_mm")
+  maxWorkpieceWeightKg Int?                      @map("max_workpiece_weight_kg")
+  // Group 3: Spindle, Tooling & Control
+  maxSpindleRpm        Int?                      @map("max_spindle_rpm")
+  spindlePowerKw       Decimal?                  @map("spindle_power_kw") @db.Decimal(8, 2)
+  spindleTaper         MachineSpindleTaper?      @map("spindle_taper")
+  atcCapacity          Int?                      @map("atc_capacity")
+  coolantTypes         MachineCoolantType[]      @default([]) @map("coolant_types")
+  controllerBrand      MachineControllerBrand?   @map("controller_brand")
+  controllerModel      String?                   @map("controller_model")
+  // Group 4: Commercial Costing
+  hourlyRate           Decimal?                  @map("hourly_rate") @db.Decimal(12, 2)
+  // Group 5: Asset & Admin
+  serialNumber         String?                   @map("serial_number")
+  purchaseDate         DateTime?                 @map("purchase_date") @db.Date
+  installDate          DateTime?                 @map("install_date") @db.Date
+  warrantyStart        DateTime?                 @map("warranty_start") @db.Date
+  warrantyEnd          DateTime?                 @map("warranty_end") @db.Date
+  purchaseCost         Decimal?                  @map("purchase_cost") @db.Decimal(14, 2)
+  currencyCode         String?                   @map("currency_code")
+  notes                String?
+  // Group 6: Hybrid Custom Attributes (JSONB validated against machine_attribute_definitions)
+  customAttributes     Json                      @default("{}") @map("custom_attributes") @db.JsonB
+  // Migration safety / lifecycle metadata
+  specIncomplete       Boolean                   @default(false) @map("spec_incomplete")
+  archivedAt           DateTime?                 @map("archived_at") @db.Timestamptz()
+  createdById          String?                   @map("created_by_id") @db.Uuid
+  updatedById          String?                   @map("updated_by_id") @db.Uuid
+  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime                  @updatedAt @map("updated_at") @db.Timestamptz()
 
   company            Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy          User?                  @relation("MachineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -391,12 +502,95 @@ model Machine {
   @@unique([companyId, id], map: "uq_machines_company_id_id")
   @@unique([companyId, machineCode], map: "uq_machines_company_code")
   @@index([companyId])
-  @@index([companyId, status])
-  @@index([companyId, machineType])
+  @@index([companyId, operationalStatus], map: "machines_company_id_operational_status_idx")
+  @@index([companyId, machineSubtype], map: "machines_company_id_machine_subtype_idx")
+  @@index([companyId, axesConfiguration], map: "machines_company_id_axes_configuration_idx")
+  @@index([companyId, spindleTaper], map: "machines_company_id_spindle_taper_idx")
+  @@index([companyId, controllerBrand], map: "machines_company_id_controller_brand_idx")
   @@index([companyId, manufacturer])
-  @@index([companyId, locationName])
+  @@index([companyId, shopFloorBay], map: "machines_company_id_shop_floor_bay_idx")
+  @@index([companyId, maxSpindleRpm], map: "machines_company_id_max_spindle_rpm_idx")
+  @@index([companyId, hourlyRate], map: "machines_company_id_hourly_rate_idx")
+  @@index([companyId, atcCapacity], map: "machines_company_id_atc_capacity_idx")
+  @@index([companyId, maxWorkpieceWeightKg], map: "machines_company_id_max_weight_idx")
+  @@index([companyId, xTravelMm, yTravelMm, zTravelMm], map: "machines_company_id_travel_idx")
   @@index([companyId, createdAt])
+  @@index([coolantTypes], type: Gin, map: "machines_coolant_types_gin_idx")
+  @@index([customAttributes], type: Gin, map: "machines_custom_attributes_gin_idx")
   @@map("machines")
+}
+
+// ─────────────────────────────────────────────────────────────
+// machine_attribute_definitions — tenant-scoped custom machine fields (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+enum MachineAttributeDataType {
+  TEXT
+  NUMBER
+  DECIMAL
+  BOOLEAN
+  DATE
+  SINGLE_SELECT
+  MULTI_SELECT
+
+  @@map("machine_attribute_data_type")
+}
+
+model MachineAttributeDefinition {
+  id              String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String                   @map("company_id") @db.Uuid
+  label           String
+  key             String
+  description     String?
+  dataType        MachineAttributeDataType @map("data_type")
+  unit            String?
+  isRequired      Boolean                  @default(false) @map("is_required")
+  defaultValue    Json?                    @map("default_value") @db.JsonB
+  options         Json?                    @db.JsonB
+  validationRules Json?                    @map("validation_rules") @db.JsonB
+  isSearchable    Boolean                  @default(false) @map("is_searchable")
+  isFilterable    Boolean                  @default(false) @map("is_filterable")
+  isVisible       Boolean                  @default(true) @map("is_visible")
+  isActive        Boolean                  @default(true) @map("is_active")
+  displayOrder    Int                      @default(0) @map("display_order")
+  createdById     String?                  @map("created_by_id") @db.Uuid
+  updatedById     String?                  @map("updated_by_id") @db.Uuid
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy User?   @relation("MachineAttrDefCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?   @relation("MachineAttrDefUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, key], map: "uq_machine_attribute_definitions_company_key")
+  @@index([companyId])
+  @@index([companyId, isActive, displayOrder], map: "machine_attr_defs_company_active_order_idx")
+  @@index([companyId, isFilterable], map: "machine_attr_defs_company_filterable_idx")
+  @@map("machine_attribute_definitions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// machine_filter_sets — tenant-scoped saved dynamic machine filters (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model MachineFilterSet {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId    String   @map("company_id") @db.Uuid
+  name         String
+  description  String?
+  filterConfig Json     @map("filter_config") @db.JsonB
+  createdById  String?  @map("created_by_id") @db.Uuid
+  updatedById  String?  @map("updated_by_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy User?   @relation("MachineFilterSetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?   @relation("MachineFilterSetUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, updatedAt(sort: Desc)], map: "machine_filter_sets_company_updated_idx")
+  @@map("machine_filter_sets")
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -586,4 +780,337 @@ model ToolHistory {
   @@index([companyId, toolAllocationId])
   @@index([companyId, eventType])
   @@map("tool_history")
+}
+
+// ─────────────────────────────────────────────────────────────
+// work_orders — Stage 3A manufacturing orders linked to customers (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model WorkOrder {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  workOrderNumber    String    @map("work_order_number")
+  customerId         String    @map("customer_id") @db.Uuid
+  title              String?
+  customerPoNumber   String?   @map("customer_po_number")
+  customerPoDate     DateTime? @map("customer_po_date") @db.Date
+  orderDate          DateTime  @default(dbgenerated("CURRENT_DATE")) @map("order_date") @db.Date
+  dueDate            DateTime? @map("due_date") @db.Date
+  status             String    @default("DRAFT")
+  notes              String?
+  releasedById       String?   @map("released_by_id") @db.Uuid
+  releasedAt         DateTime? @map("released_at") @db.Timestamptz()
+  cancelledById      String?   @map("cancelled_by_id") @db.Uuid
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancellationReason String?   @map("cancellation_reason")
+  createdById        String?   @map("created_by_id") @db.Uuid
+  updatedById        String?   @map("updated_by_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  customer           Customer            @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "work_orders_company_customer_fkey")
+  createdBy          User?               @relation("WorkOrderCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy          User?               @relation("WorkOrderUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  releasedBy         User?               @relation("WorkOrderReleasedBy", fields: [releasedById], references: [id], onDelete: SetNull)
+  cancelledBy        User?               @relation("WorkOrderCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  parts              WorkOrderPart[]
+  qcSubmissions      QcSubmission[]
+  qcPieces           QcPiece[]
+  qcPieceInspections QcPieceInspection[]
+
+  @@unique([companyId, id], map: "uq_work_orders_company_id_id")
+  @@unique([companyId, workOrderNumber], map: "uq_work_orders_company_number")
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, customerId])
+  @@index([companyId, dueDate])
+  @@index([companyId, createdAt])
+  @@map("work_orders")
+}
+
+// ─────────────────────────────────────────────────────────────
+// work_order_parts — line-item manufacturing parts per Work Order (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model WorkOrderPart {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  workOrderId      String    @map("work_order_id") @db.Uuid
+  positionNumber   Int       @map("position_number")
+  partNumber       String    @map("part_number")
+  partName         String?   @map("part_name")
+  drawingNumber    String?   @map("drawing_number")
+  drawingRevision  String?   @map("drawing_revision")
+  material         String
+  requiredQuantity Decimal   @map("required_quantity") @db.Decimal(12, 3)
+  unitOfMeasure    String    @default("NOS") @map("unit_of_measure")
+  priority         String
+  dueDate          DateTime  @map("due_date") @db.Date
+  technicalNotes   String?   @map("technical_notes")
+  archivedAt       DateTime? @map("archived_at") @db.Timestamptz()
+  createdById      String?   @map("created_by_id") @db.Uuid
+  updatedById      String?   @map("updated_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workOrder          WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "work_order_parts_company_work_order_fkey")
+  createdBy          User?               @relation("WorkOrderPartCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy          User?               @relation("WorkOrderPartUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  qcSubmissions      QcSubmission[]
+  qcPieces           QcPiece[]
+  qcPieceInspections QcPieceInspection[]
+
+  @@unique([companyId, id], map: "uq_work_order_parts_company_id_id")
+  @@index([companyId])
+  @@index([companyId, workOrderId, positionNumber])
+  @@index([companyId, workOrderId, priority])
+  @@index([companyId, priority])
+  @@index([companyId, dueDate])
+  @@index([companyId, partNumber])
+  @@map("work_order_parts")
+}
+
+// ─────────────────────────────────────────────────────────────
+// gst_cache — tenant-scoped internal GSTIN lookup cache (RLS enabled)
+//
+// Custom SQL in GST & Shift migration:
+//   - CHECK constraints (chk_gst_cache_gstin_format, chk_gst_cache_source,
+//                        chk_gst_cache_verification_status, chk_gst_cache_state_code)
+//   - ENABLE / FORCE ROW LEVEL SECURITY + tenant_isolation_policy
+// ─────────────────────────────────────────────────────────────
+
+model GstCache {
+  id                 String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId          String    @map("company_id") @db.Uuid
+  gstin              String
+  legalName          String    @map("legal_name")
+  tradeName          String?   @map("trade_name")
+  registeredAddress  String?   @map("registered_address")
+  city               String?
+  district           String?
+  state              String?
+  stateCode          String?   @map("state_code")
+  pincode            String?
+  registrationStatus String?   @map("registration_status")
+  source             String    @default("MANUAL")
+  verificationStatus String    @default("UNVERIFIED") @map("verification_status")
+  lastVerifiedAt     DateTime? @map("last_verified_at") @db.Timestamptz()
+  createdById        String?   @map("created_by_id") @db.Uuid
+  updatedById        String?   @map("updated_by_id") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy User?   @relation("GstCacheCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?   @relation("GstCacheUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, gstin], map: "uq_gst_cache_company_gstin")
+  @@index([companyId])
+  @@index([companyId, verificationStatus])
+  @@map("gst_cache")
+}
+
+// ─────────────────────────────────────────────────────────────
+// shift_definitions — tenant-scoped shift timing configurations (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ShiftDefinition {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  shiftCode       String   @map("shift_code")
+  shiftName       String   @map("shift_name")
+  startTime       String   @map("start_time")
+  endTime         String   @map("end_time")
+  isOvernight     Boolean  @default(false) @map("is_overnight")
+  durationMinutes Int      @map("duration_minutes")
+  colorHex        String   @default("#2563EB") @map("color_hex")
+  description     String?
+  isActive        Boolean  @default(true) @map("is_active")
+  createdById     String?  @map("created_by_id") @db.Uuid
+  updatedById     String?  @map("updated_by_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company       Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdBy     User?                     @relation("ShiftDefCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?                     @relation("ShiftDefUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  templateSlots ShiftWeeklyTemplateSlot[]
+  schedules     ShiftSchedule[]
+
+  @@unique([companyId, id], map: "uq_shift_definitions_company_id_id")
+  @@unique([companyId, shiftCode], map: "uq_shift_definitions_company_code")
+  @@index([companyId])
+  @@index([companyId, isActive])
+  @@map("shift_definitions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// shift_weekly_template_slots — reusable weekday/weekend shift templates
+// ─────────────────────────────────────────────────────────────
+
+model ShiftWeeklyTemplateSlot {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId         String   @map("company_id") @db.Uuid
+  templateName      String   @default("DEFAULT") @map("template_name")
+  dayOfWeek         Int      @map("day_of_week") @db.SmallInt
+  shiftDefinitionId String   @map("shift_definition_id") @db.Uuid
+  isWorkingDay      Boolean  @default(true) @map("is_working_day")
+  isActive          Boolean  @default(true) @map("is_active")
+  createdById       String?  @map("created_by_id") @db.Uuid
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  shiftDefinition ShiftDefinition @relation(fields: [companyId, shiftDefinitionId], references: [companyId, id], onDelete: Restrict, map: "shift_weekly_template_slots_company_shift_fkey")
+  createdBy       User?           @relation("ShiftTemplateCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy       User?           @relation("ShiftTemplateUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, templateName, dayOfWeek], map: "shift_template_slots_company_tpl_day_idx")
+  @@map("shift_weekly_template_slots")
+}
+
+// ─────────────────────────────────────────────────────────────
+// shift_schedules — date-level shift assignments preserving historical snapshots
+// ─────────────────────────────────────────────────────────────
+
+model ShiftSchedule {
+  id                      String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId               String   @map("company_id") @db.Uuid
+  scheduleDate            DateTime @map("schedule_date") @db.Date
+  shiftDefinitionId       String?  @map("shift_definition_id") @db.Uuid
+  shiftCodeSnapshot       String?  @map("shift_code_snapshot")
+  shiftNameSnapshot       String?  @map("shift_name_snapshot")
+  startTimeSnapshot       String?  @map("start_time_snapshot")
+  endTimeSnapshot         String?  @map("end_time_snapshot")
+  isOvernightSnapshot     Boolean  @default(false) @map("is_overnight_snapshot")
+  durationMinutesSnapshot Int?     @map("duration_minutes_snapshot")
+  colorHexSnapshot        String?  @map("color_hex_snapshot")
+  sourceType              String   @default("MANUAL") @map("source_type")
+  isOverride              Boolean  @default(false) @map("is_override")
+  status                  String   @default("SCHEDULED")
+  notes                   String?
+  createdById             String?  @map("created_by_id") @db.Uuid
+  updatedById             String?  @map("updated_by_id") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  shiftDefinition ShiftDefinition? @relation(fields: [companyId, shiftDefinitionId], references: [companyId, id], onDelete: Restrict, map: "shift_schedules_company_shift_fkey")
+  createdBy       User?            @relation("ShiftScheduleCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy       User?            @relation("ShiftScheduleUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, scheduleDate])
+  @@index([companyId, scheduleDate, status])
+  @@map("shift_schedules")
+}
+
+// ─────────────────────────────────────────────────────────────
+// qc_submissions — QC batches submitted per released Work Order Part (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model QcSubmission {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId         String   @map("company_id") @db.Uuid
+  workOrderId       String   @map("work_order_id") @db.Uuid
+  workOrderPartId   String   @map("work_order_part_id") @db.Uuid
+  submittedQuantity Int      @map("submitted_quantity")
+  submissionDate    DateTime @default(dbgenerated("CURRENT_DATE")) @map("submission_date") @db.Date
+  notes             String?
+  createdById       String?  @map("created_by_id") @db.Uuid
+  updatedById       String?  @map("updated_by_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company       Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workOrder     WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_work_order_fkey")
+  workOrderPart WorkOrderPart       @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_part_fkey")
+  createdBy     User?               @relation("QcSubmissionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy     User?               @relation("QcSubmissionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  pieces        QcPiece[]
+  inspections   QcPieceInspection[]
+
+  @@unique([companyId, id], map: "uq_qc_submissions_company_id_id")
+  @@index([companyId])
+  @@index([companyId, workOrderId])
+  @@index([companyId, workOrderPartId])
+  @@index([companyId, submissionDate])
+  @@map("qc_submissions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// qc_pieces — individual tracked physical pieces under a Work Order Part (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model QcPiece {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId         String    @map("company_id") @db.Uuid
+  qcSubmissionId    String    @map("qc_submission_id") @db.Uuid
+  workOrderId       String    @map("work_order_id") @db.Uuid
+  workOrderPartId   String    @map("work_order_part_id") @db.Uuid
+  pieceSequence     Int       @map("piece_sequence")
+  pieceCode         String    @map("piece_code")
+  currentStatus     String    @default("PENDING") @map("current_status")
+  inspectionCount   Int       @default(0) @map("inspection_count")
+  isInvoiced        Boolean   @default(false) @map("is_invoiced")
+  invoicedAt        DateTime? @map("invoiced_at") @db.Timestamptz()
+  invoiceReference  String?   @map("invoice_reference")
+  lastInspectedById String?   @map("last_inspected_by_id") @db.Uuid
+  lastInspectedAt   DateTime? @map("last_inspected_at") @db.Timestamptz()
+  lastRemarks       String?   @map("last_remarks")
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  submission      QcSubmission        @relation(fields: [companyId, qcSubmissionId], references: [companyId, id], onDelete: Restrict, map: "qc_pieces_company_submission_fkey")
+  workOrder       WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_pieces_company_work_order_fkey")
+  workOrderPart   WorkOrderPart       @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "qc_pieces_company_part_fkey")
+  lastInspectedBy User?               @relation("QcPieceLastInspector", fields: [lastInspectedById], references: [id], onDelete: SetNull)
+  inspections     QcPieceInspection[]
+
+  @@unique([companyId, id], map: "uq_qc_pieces_company_id_id")
+  @@unique([companyId, workOrderPartId, pieceSequence], map: "uq_qc_pieces_part_seq")
+  @@unique([companyId, workOrderPartId, pieceCode], map: "uq_qc_pieces_part_code")
+  @@index([companyId])
+  @@index([companyId, qcSubmissionId, currentStatus])
+  @@index([companyId, workOrderPartId, currentStatus])
+  @@index([companyId, workOrderPartId, isInvoiced])
+  @@map("qc_pieces")
+}
+
+// ─────────────────────────────────────────────────────────────
+// qc_piece_inspections — append-only inspection history per piece (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model QcPieceInspection {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId       String   @map("company_id") @db.Uuid
+  qcSubmissionId  String   @map("qc_submission_id") @db.Uuid
+  qcPieceId       String   @map("qc_piece_id") @db.Uuid
+  workOrderId     String   @map("work_order_id") @db.Uuid
+  workOrderPartId String   @map("work_order_part_id") @db.Uuid
+  cycleNumber     Int      @map("cycle_number")
+  previousStatus  String   @map("previous_status")
+  outcome         String
+  remarks         String?
+  inspectedById   String?  @map("inspected_by_id") @db.Uuid
+  inspectedByName String   @map("inspected_by_name")
+  inspectedAt     DateTime @default(now()) @map("inspected_at") @db.Timestamptz()
+
+  company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  submission    QcSubmission  @relation(fields: [companyId, qcSubmissionId], references: [companyId, id], onDelete: Restrict, map: "qc_piece_inspections_company_submission_fkey")
+  piece         QcPiece       @relation(fields: [companyId, qcPieceId], references: [companyId, id], onDelete: Restrict, map: "qc_piece_inspections_company_piece_fkey")
+  workOrder     WorkOrder     @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_piece_inspections_company_work_order_fkey")
+  workOrderPart WorkOrderPart @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "qc_piece_inspections_company_part_fkey")
+  inspectedBy   User?         @relation("QcPieceInspectionInspector", fields: [inspectedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, qcPieceId, cycleNumber], map: "uq_qc_piece_inspections_piece_cycle")
+  @@index([companyId])
+  @@index([companyId, qcSubmissionId, inspectedAt], map: "qc_piece_inspections_company_id_qc_submission_id_inspected_at_i")
+  @@index([companyId, qcPieceId, cycleNumber])
+  @@map("qc_piece_inspections")
 }

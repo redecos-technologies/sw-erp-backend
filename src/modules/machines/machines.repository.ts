@@ -6,65 +6,93 @@ import type {
 } from './machines.schemas.js';
 import {
   MAINTENANCE_STATUS,
-  type MachineCategory,
+  type MachineAxesConfiguration,
+  type MachineControllerBrand,
+  type MachineCoolantType,
   type MachineDetailDto,
   type MachineListItemDto,
   type MachineMaintenanceDto,
   type MachineMaintenanceSummaryDto,
-  type MachineSpecificationsDto,
-  type MachineStatus,
+  type MachineOperationalStatus,
+  type MachineSpindleTaper,
   type MachineStatusHistoryDto,
-  type MachineType,
+  type MachineSubType,
   type MaintenanceStatus,
   type MaintenanceType,
 } from './machines.types.js';
-
-const MACHINE_SEQUENCE_ENTITY = 'MACHINE';
 
 export const machineDetailSelect = {
   id: true,
   companyId: true,
   machineCode: true,
   machineName: true,
-  machineType: true,
-  machineCategory: true,
+  machineSubtype: true,
   manufacturer: true,
   model: true,
+  shopFloorBay: true,
+  operationalStatus: true,
+  axesConfiguration: true,
+  xTravelMm: true,
+  yTravelMm: true,
+  zTravelMm: true,
+  tableLengthMm: true,
+  tableWidthMm: true,
+  maxWorkpieceWeightKg: true,
+  maxSpindleRpm: true,
+  spindlePowerKw: true,
+  spindleTaper: true,
+  atcCapacity: true,
+  coolantTypes: true,
+  controllerBrand: true,
+  controllerModel: true,
+  hourlyRate: true,
   serialNumber: true,
-  description: true,
-  specifications: true,
-  locationName: true,
   purchaseDate: true,
-  installationDate: true,
-  commissioningDate: true,
-  warrantyStartDate: true,
-  warrantyEndDate: true,
-  purchaseReference: true,
+  installDate: true,
+  warrantyStart: true,
+  warrantyEnd: true,
   purchaseCost: true,
   currencyCode: true,
-  status: true,
   notes: true,
+  customAttributes: true,
+  specIncomplete: true,
   archivedAt: true,
   createdById: true,
   updatedById: true,
   createdAt: true,
   updatedAt: true,
-} as const;
+} satisfies Prisma.MachineSelect;
 
 export const machineListSelect = {
   id: true,
   machineCode: true,
   machineName: true,
-  machineType: true,
-  machineCategory: true,
+  machineSubtype: true,
   manufacturer: true,
   model: true,
+  shopFloorBay: true,
+  operationalStatus: true,
+  axesConfiguration: true,
+  xTravelMm: true,
+  yTravelMm: true,
+  zTravelMm: true,
+  tableLengthMm: true,
+  tableWidthMm: true,
+  maxWorkpieceWeightKg: true,
+  maxSpindleRpm: true,
+  spindlePowerKw: true,
+  spindleTaper: true,
+  atcCapacity: true,
+  coolantTypes: true,
+  controllerBrand: true,
+  controllerModel: true,
+  hourlyRate: true,
   serialNumber: true,
-  locationName: true,
-  specifications: true,
-  status: true,
+  customAttributes: true,
+  specIncomplete: true,
+  archivedAt: true,
   createdAt: true,
-} as const;
+} satisfies Prisma.MachineSelect;
 
 export const machineStatusHistorySelect = {
   id: true,
@@ -76,7 +104,7 @@ export const machineStatusHistorySelect = {
   notes: true,
   changedById: true,
   changedAt: true,
-} as const;
+} satisfies Prisma.MachineStatusHistorySelect;
 
 export const machineMaintenanceSelect = {
   id: true,
@@ -99,7 +127,7 @@ export const machineMaintenanceSelect = {
   notes: true,
   createdAt: true,
   updatedAt: true,
-} as const;
+} satisfies Prisma.MachineMaintenanceSelect;
 
 type RawMachineDetail = Prisma.MachineGetPayload<{ select: typeof machineDetailSelect }>;
 type RawMachineListItem = Prisma.MachineGetPayload<{ select: typeof machineListSelect }>;
@@ -120,11 +148,19 @@ export function parseDateOnlyInput(value: string | null | undefined): Date | nul
   return new Date(`${value}T00:00:00.000Z`);
 }
 
-function serializeSpecs(value: Prisma.JsonValue | null): MachineSpecificationsDto | null {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return null;
+function formatDecimalString(value: Prisma.Decimal | null): string | null {
+  return value !== null ? value.toString() : null;
+}
+
+function formatMoneyString(value: Prisma.Decimal | null): string | null {
+  return value !== null ? value.toFixed(2) : null;
+}
+
+function normalizeCustomAttributes(value: unknown): Record<string, unknown> {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
   }
-  return value as unknown as MachineSpecificationsDto;
+  return {};
 }
 
 export function serializeMachineDetail(
@@ -136,24 +172,36 @@ export function serializeMachineDetail(
     companyId: row.companyId,
     machineCode: row.machineCode,
     machineName: row.machineName,
-    machineType: row.machineType as MachineType,
-    machineCategory: (row.machineCategory as MachineCategory | null) ?? null,
+    machineSubtype: (row.machineSubtype as MachineSubType | null) ?? null,
     manufacturer: row.manufacturer,
     model: row.model,
+    shopFloorBay: row.shopFloorBay,
+    operationalStatus: row.operationalStatus as MachineOperationalStatus,
+    axesConfiguration: (row.axesConfiguration as MachineAxesConfiguration | null) ?? null,
+    xTravelMm: row.xTravelMm,
+    yTravelMm: row.yTravelMm,
+    zTravelMm: row.zTravelMm,
+    tableLengthMm: row.tableLengthMm,
+    tableWidthMm: row.tableWidthMm,
+    maxWorkpieceWeightKg: row.maxWorkpieceWeightKg,
+    maxSpindleRpm: row.maxSpindleRpm,
+    spindlePowerKw: formatDecimalString(row.spindlePowerKw),
+    spindleTaper: (row.spindleTaper as MachineSpindleTaper | null) ?? null,
+    atcCapacity: row.atcCapacity,
+    coolantTypes: row.coolantTypes as MachineCoolantType[],
+    controllerBrand: (row.controllerBrand as MachineControllerBrand | null) ?? null,
+    controllerModel: row.controllerModel,
+    hourlyRate: formatMoneyString(row.hourlyRate),
     serialNumber: row.serialNumber,
-    description: row.description,
-    specifications: serializeSpecs(row.specifications),
-    locationName: row.locationName,
     purchaseDate: formatDateOnly(row.purchaseDate),
-    installationDate: formatDateOnly(row.installationDate),
-    commissioningDate: formatDateOnly(row.commissioningDate),
-    warrantyStartDate: formatDateOnly(row.warrantyStartDate),
-    warrantyEndDate: formatDateOnly(row.warrantyEndDate),
-    purchaseReference: row.purchaseReference,
-    purchaseCost: row.purchaseCost ? row.purchaseCost.toFixed(2) : null,
+    installDate: formatDateOnly(row.installDate),
+    warrantyStart: formatDateOnly(row.warrantyStart),
+    warrantyEnd: formatDateOnly(row.warrantyEnd),
+    purchaseCost: formatMoneyString(row.purchaseCost),
     currencyCode: row.currencyCode,
-    status: row.status as MachineStatus,
     notes: row.notes,
+    customAttributes: normalizeCustomAttributes(row.customAttributes),
+    specIncomplete: row.specIncomplete,
     archivedAt: row.archivedAt,
     createdById: row.createdById,
     updatedById: row.updatedById,
@@ -168,14 +216,30 @@ export function serializeMachineListItem(row: RawMachineListItem): MachineListIt
     id: row.id,
     machineCode: row.machineCode,
     machineName: row.machineName,
-    machineType: row.machineType as MachineType,
-    machineCategory: (row.machineCategory as MachineCategory | null) ?? null,
+    machineSubtype: (row.machineSubtype as MachineSubType | null) ?? null,
     manufacturer: row.manufacturer,
     model: row.model,
+    shopFloorBay: row.shopFloorBay,
+    operationalStatus: row.operationalStatus as MachineOperationalStatus,
+    axesConfiguration: (row.axesConfiguration as MachineAxesConfiguration | null) ?? null,
+    xTravelMm: row.xTravelMm,
+    yTravelMm: row.yTravelMm,
+    zTravelMm: row.zTravelMm,
+    tableLengthMm: row.tableLengthMm,
+    tableWidthMm: row.tableWidthMm,
+    maxWorkpieceWeightKg: row.maxWorkpieceWeightKg,
+    maxSpindleRpm: row.maxSpindleRpm,
+    spindlePowerKw: formatDecimalString(row.spindlePowerKw),
+    spindleTaper: (row.spindleTaper as MachineSpindleTaper | null) ?? null,
+    atcCapacity: row.atcCapacity,
+    coolantTypes: row.coolantTypes as MachineCoolantType[],
+    controllerBrand: (row.controllerBrand as MachineControllerBrand | null) ?? null,
+    controllerModel: row.controllerModel,
+    hourlyRate: formatMoneyString(row.hourlyRate),
     serialNumber: row.serialNumber,
-    locationName: row.locationName,
-    specifications: serializeSpecs(row.specifications),
-    status: row.status as MachineStatus,
+    customAttributes: normalizeCustomAttributes(row.customAttributes),
+    specIncomplete: row.specIncomplete,
+    archivedAt: row.archivedAt,
     createdAt: row.createdAt,
   };
 }
@@ -185,8 +249,8 @@ export function serializeStatusHistory(row: RawStatusHistory): MachineStatusHist
     id: row.id,
     companyId: row.companyId,
     machineId: row.machineId,
-    previousStatus: (row.previousStatus as MachineStatus | null) ?? null,
-    newStatus: row.newStatus as MachineStatus,
+    previousStatus: (row.previousStatus as MachineOperationalStatus | null) ?? null,
+    newStatus: row.newStatus as MachineOperationalStatus,
     reason: row.reason,
     notes: row.notes,
     changedById: row.changedById,
@@ -220,26 +284,36 @@ export function serializeMaintenance(row: RawMaintenance): MachineMaintenanceDto
 }
 
 /**
- * Atomically allocates the next sequential per-company machine code (`MCH-000001`, ...).
- * Uses INSERT ... ON CONFLICT DO UPDATE so concurrent creations serialize cleanly
- * without ever reusing previously issued codes.
+ * Checks whether another machine in the same company already uses the given machine_code
+ * (compared case-insensitively after trimming whitespace), matching idx_machines_company_code_ci_unique.
  */
-export async function allocateNextMachineCodeInTx(
+export async function findMachineCodeConflictInTx(
   tx: Prisma.TransactionClient,
   companyId: string,
-): Promise<string> {
-  const rows = await tx.$queryRaw<Array<{ last_value: bigint }>>`
-    INSERT INTO public.company_sequences (company_id, entity_key, last_value, updated_at)
-    VALUES (${companyId}::uuid, ${MACHINE_SEQUENCE_ENTITY}, 1, NOW())
-    ON CONFLICT (company_id, entity_key)
-    DO UPDATE SET
-      last_value = public.company_sequences.last_value + 1,
-      updated_at = NOW()
-    RETURNING last_value
-  `;
+  machineCode: string,
+  excludeMachineId?: string,
+): Promise<{ id: string; machineCode: string } | null> {
+  const normalized = machineCode.trim().toLowerCase();
+  const rows =
+    excludeMachineId !== undefined
+      ? await tx.$queryRaw<Array<{ id: string; machine_code: string }>>`
+          SELECT id::text AS id, machine_code
+          FROM public.machines
+          WHERE company_id = ${companyId}::uuid
+            AND LOWER(btrim(machine_code)) = ${normalized}
+            AND id <> ${excludeMachineId}::uuid
+          LIMIT 1
+        `
+      : await tx.$queryRaw<Array<{ id: string; machine_code: string }>>`
+          SELECT id::text AS id, machine_code
+          FROM public.machines
+          WHERE company_id = ${companyId}::uuid
+            AND LOWER(btrim(machine_code)) = ${normalized}
+          LIMIT 1
+        `;
 
-  const nextValue = rows[0]?.last_value ?? 1n;
-  return `MCH-${String(nextValue).padStart(6, '0')}`;
+  const match = rows[0];
+  return match ? { id: match.id, machineCode: match.machine_code } : null;
 }
 
 export async function createMachineInTx(
@@ -334,34 +408,41 @@ export async function listMachinesInTx(
   companyId: string,
   query: ListMachinesQuery,
 ): Promise<{ items: MachineListItemDto[]; totalItems: number }> {
-  const archivedFilter =
-    query.status === undefined && query.includeArchived !== true ? { archivedAt: null } : {};
+  const archivedFilter = query.includeArchived !== true ? { archivedAt: null } : {};
 
   const statusFilter =
-    query.status !== undefined && query.status !== 'ALL' ? { status: query.status } : {};
+    query.operationalStatus !== undefined && query.operationalStatus !== 'ALL'
+      ? { operationalStatus: query.operationalStatus }
+      : {};
 
   const where: Prisma.MachineWhereInput = {
     companyId,
     ...archivedFilter,
     ...statusFilter,
-    ...(query.machineType !== undefined ? { machineType: query.machineType } : {}),
-    ...(query.machineCategory !== undefined ? { machineCategory: query.machineCategory } : {}),
+    ...(query.machineSubtype !== undefined ? { machineSubtype: query.machineSubtype } : {}),
+    ...(query.axesConfiguration !== undefined
+      ? { axesConfiguration: query.axesConfiguration }
+      : {}),
+    ...(query.spindleTaper !== undefined ? { spindleTaper: query.spindleTaper } : {}),
+    ...(query.controllerBrand !== undefined ? { controllerBrand: query.controllerBrand } : {}),
     ...(query.manufacturer !== undefined
       ? { manufacturer: { contains: query.manufacturer, mode: 'insensitive' } }
       : {}),
-    ...(query.locationName !== undefined
-      ? { locationName: { contains: query.locationName, mode: 'insensitive' } }
+    ...(query.shopFloorBay !== undefined
+      ? { shopFloorBay: { contains: query.shopFloorBay, mode: 'insensitive' } }
       : {}),
     ...(query.search !== undefined
       ? {
-          OR: [
-            { machineCode: { contains: query.search, mode: 'insensitive' } },
-            { machineName: { contains: query.search, mode: 'insensitive' } },
-            { manufacturer: { contains: query.search, mode: 'insensitive' } },
-            { model: { contains: query.search, mode: 'insensitive' } },
-            { serialNumber: { contains: query.search, mode: 'insensitive' } },
-          ],
-        }
+        OR: [
+          { machineCode: { contains: query.search, mode: 'insensitive' } },
+          { machineName: { contains: query.search, mode: 'insensitive' } },
+          { manufacturer: { contains: query.search, mode: 'insensitive' } },
+          { model: { contains: query.search, mode: 'insensitive' } },
+          { shopFloorBay: { contains: query.search, mode: 'insensitive' } },
+          { serialNumber: { contains: query.search, mode: 'insensitive' } },
+          { controllerModel: { contains: query.search, mode: 'insensitive' } },
+        ],
+      }
       : {}),
   };
 

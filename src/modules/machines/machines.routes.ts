@@ -4,6 +4,8 @@ import { authorize } from '../../middlewares/authorize.js';
 import { resolveCompany } from '../../middlewares/resolve-company.js';
 import { validateRequest } from '../../middlewares/validate-request.js';
 import { USER_ROLES } from '../../shared/constants/roles.js';
+import { filterMachinesHandler } from '../machine-filters/machine-filters.controller.js';
+import { filterMachinesBodySchema } from '../machine-filters/machine-filters.schemas.js';
 import {
   archiveMachineHandler,
   createMachineHandler,
@@ -49,6 +51,13 @@ machinesRouter.get(
   authorize(MACHINE_READ_ROLES),
   validateRequest({ query: listMachinesQuerySchema }),
   listMachinesHandler,
+);
+
+machinesRouter.post(
+  '/filter',
+  authorize(MACHINE_READ_ROLES),
+  validateRequest({ body: filterMachinesBodySchema }),
+  filterMachinesHandler,
 );
 
 machinesRouter.get(

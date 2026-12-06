@@ -19,3 +19,25 @@ export function authorize(allowedRoles: readonly UserRoleId[]) {
     next();
   };
 }
+
+/**
+ * Explicit permission-claim authorization middleware.
+ * Ensures the authenticated actor holds at least all specified permission keys.
+ */
+export function authorizePermissions(requiredPermissions: readonly string[]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      throw new UnauthorizedError('Authentication required before authorization');
+    }
+
+    const granted = new Set(req.user.permissions);
+    const missing = requiredPermissions.filter((perm) => !granted.has(perm));
+    if (missing.length > 0) {
+      throw new ForbiddenError(
+        `Missing required permission(s): ${missing.join(', ')}`,
+      );
+    }
+
+    next();
+  };
+}

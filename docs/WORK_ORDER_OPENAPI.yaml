@@ -1,0 +1,313 @@
+openapi: 3.1.0
+info:
+  title: Single Window ERP — Stage 3A Work Order Management API
+  version: 1.0.0
+  description: Tenant-isolated REST API for Work Orders and Work Order Parts (FORCE ROW LEVEL SECURITY).
+servers:
+  - url: http://localhost:5000/api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    WorkOrderPriority:
+      type: string
+      enum: [STRICT, FLEXIBLE, URGENT]
+    WorkOrderStatus:
+      type: string
+      enum: [DRAFT, RELEASED, CANCELLED]
+    UnitOfMeasure:
+      type: string
+      enum: [NOS, PCS, SET, KG, M]
+    WorkOrderPartInput:
+      type: object
+      required: [partNumber, material, requiredQuantity, priority, dueDate]
+      properties:
+        positionNumber:
+          type: integer
+          minimum: 1
+        partNumber:
+          type: string
+          maxLength: 120
+        partName:
+          type: string
+          nullable: true
+          maxLength: 150
+        drawingNumber:
+          type: string
+          nullable: true
+          maxLength: 120
+        drawingRevision:
+          type: string
+          nullable: true
+          maxLength: 40
+        material:
+          type: string
+          maxLength: 120
+        requiredQuantity:
+          type: string
+          pattern: '^\d{1,9}(\.\d{1,3})?$'
+          description: Integer required for NOS/PCS/SET; up to 3 decimals for KG/M.
+        unitOfMeasure:
+          $ref: '#/components/schemas/UnitOfMeasure'
+        priority:
+          $ref: '#/components/schemas/WorkOrderPriority'
+        dueDate:
+          type: string
+          format: date
+        technicalNotes:
+          type: string
+          nullable: true
+          maxLength: 2000
+    CreateWorkOrderRequest:
+      type: object
+      required: [customerId]
+      properties:
+        customerId:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+          maxLength: 180
+        customerPoNumber:
+          type: string
+          nullable: true
+          maxLength: 100
+        customerPoDate:
+          type: string
+          format: date
+          nullable: true
+        orderDate:
+          type: string
+          format: date
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+          description: Optional order-level reference due date.
+        notes:
+          type: string
+          nullable: true
+          maxLength: 2000
+        parts:
+          type: array
+          maxItems: 200
+          items:
+            $ref: '#/components/schemas/WorkOrderPartInput'
+    UpdateWorkOrderRequest:
+      type: object
+      properties:
+        customerId:
+          type: string
+          format: uuid
+          description: Allowed in DRAFT only.
+        title:
+          type: string
+          nullable: true
+          description: Allowed in DRAFT only.
+        customerPoNumber:
+          type: string
+          nullable: true
+        customerPoDate:
+          type: string
+          format: date
+          nullable: true
+        orderDate:
+          type: string
+          format: date
+          description: Allowed in DRAFT only; rejected if any active part dueDate precedes it.
+        dueDate:
+          type: string
+          format: date
+          nullable: true
+          description: Optional order-level reference due date.
+        notes:
+          type: string
+          nullable: true
+    CancelWorkOrderRequest:
+      type: object
+      required: [cancellationReason]
+      properties:
+        cancellationReason:
+          type: string
+          minLength: 3
+          maxLength: 1000
+paths:
+  /work-orders/summary:
+    get:
+      summary: Get work order counts by status, priority, and overdue state
+      responses:
+        '200':
+          description: Work order summary metrics
+  /work-orders:
+    get:
+      summary: List work orders with pagination and filters
+      parameters:
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1 }
+        - in: query
+          name: limit
+          schema: { type: integer, minimum: 1, maximum: 100 }
+        - in: query
+          name: search
+          schema: { type: string }
+        - in: query
+          name: status
+          schema: { type: string, enum: [DRAFT, RELEASED, CANCELLED, ALL] }
+        - in: query
+          name: priority
+          schema: { $ref: '#/components/schemas/WorkOrderPriority' }
+        - in: query
+          name: customerId
+          schema: { type: string, format: uuid }
+        - in: query
+          name: dueFrom
+          schema: { type: string, format: date }
+        - in: query
+          name: dueTo
+          schema: { type: string, format: date }
+      responses:
+        '200':
+          description: Paginated list of work orders
+    post:
+      summary: Create a DRAFT work order (allocates WO-XXXXXX atomically)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWorkOrderRequest'
+      responses:
+        '201':
+          description: Work order created
+        '403':
+          description: Forbidden (Owner/Admin only)
+        '409':
+          description: Inactive customer
+  /work-orders/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get work order detail with customer summary and active parts
+      responses:
+        '200':
+          description: Work order detail
+        '404':
+          description: Work order not found
+    patch:
+      summary: Update work order (full in DRAFT, restricted in RELEASED, blocked in CANCELLED)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateWorkOrderRequest'
+      responses:
+        '200':
+          description: Updated work order
+        '409':
+          description: Lifecycle restriction or cancelled order
+  /work-orders/{id}/release:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Release a DRAFT work order (requires >= 1 active part)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes:
+                  type: string
+                  nullable: true
+      responses:
+        '200':
+          description: Work order released
+        '409':
+          description: Missing parts, inactive customer, or invalid status
+  /work-orders/{id}/cancel:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      summary: Cancel a DRAFT or RELEASED work order with mandatory audit reason
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelWorkOrderRequest'
+      responses:
+        '200':
+          description: Work order cancelled
+        '409':
+          description: Already cancelled
+  /work-orders/{id}/parts:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: List active parts of a work order ordered by positionNumber
+      responses:
+        '200':
+          description: Paginated active parts list
+    post:
+      summary: Add a part to a DRAFT work order (row-locked position sequencing)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkOrderPartInput'
+      responses:
+        '201':
+          description: Part added
+        '409':
+          description: Work order not DRAFT or duplicate positionNumber
+  /work-orders/{id}/parts/{partId}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: { type: string, format: uuid }
+      - in: path
+        name: partId
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      summary: Get an active part by ID
+      responses:
+        '200':
+          description: Work order part detail
+    patch:
+      summary: Update a part on a DRAFT work order
+      responses:
+        '200':
+          description: Part updated
+        '409':
+          description: Work order not DRAFT or duplicate positionNumber
+    delete:
+      summary: Soft-archive a part on a DRAFT work order (sets archived_at)
+      responses:
+        '200':
+          description: Part soft-archived
+        '409':
+          description: Work order not DRAFT

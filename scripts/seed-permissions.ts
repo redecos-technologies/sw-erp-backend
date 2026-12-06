@@ -73,31 +73,54 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     roles: [USER_ROLES.OWNER],
   },
 
-  // Production & Operations (baseline ERP capabilities mapped by numeric role ID)
+  // Stage 3A — Work Orders & Work Order Parts (plus Stage 3B planning placeholder)
   {
     key: 'work_order:read',
-    description: 'View manufacturing work orders and schedules',
+    description: 'View manufacturing work orders, summary, and work order parts',
     module: 'work_orders',
-    roles: [
-      USER_ROLES.OWNER,
-      USER_ROLES.ADMIN,
-      USER_ROLES.PROGRAMMER_PLANNER,
-      USER_ROLES.SHOP_FLOOR_IC,
-      USER_ROLES.QC,
-      USER_ROLES.DISPATCH_BILLING,
-    ],
+    roles: ALL_ROLES,
+  },
+  {
+    key: 'work_order:create',
+    description: 'Create DRAFT work orders and attach manufacturing parts',
+    module: 'work_orders',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'work_order:update',
+    description: 'Update work orders (full in DRAFT, controlled fields in RELEASED) and manage DRAFT parts',
+    module: 'work_orders',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'work_order:release',
+    description: 'Release validated DRAFT work orders for production planning',
+    module: 'work_orders',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'work_order:cancel',
+    description: 'Cancel DRAFT or RELEASED work orders with required audit reason',
+    module: 'work_orders',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
   },
   {
     key: 'work_order:plan',
-    description: 'Create and schedule CAM/CNC programming and work orders',
+    description: 'Create and schedule CAM/CNC production planning for released work orders (Stage 3B)',
     module: 'work_orders',
-    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
+    roles: [USER_ROLES.PROGRAMMER_PLANNER],
   },
   {
     key: 'shop_floor:execute',
     description: 'Log shop-floor job execution, machine setup, and runtimes',
     module: 'shop_floor',
     roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.SHOP_FLOOR_IC],
+  },
+  {
+    key: 'qc:read',
+    description: 'View QC inspection queues, individual pieces, and piece inspection logs',
+    module: 'qc',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.QC],
   },
   {
     key: 'qc:inspect',
@@ -142,6 +165,24 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     module: 'customers',
     roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
   },
+  {
+    key: 'gst:lookup',
+    description: 'Look up tenant GSTIN cache entries for customer workflows',
+    module: 'customers',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'shift:read',
+    description: 'View shift definitions, schedules, and machine timeline shifts',
+    module: 'shifts',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'shift:manage',
+    description: 'Create, update, override, and configure shift definitions and schedules',
+    module: 'shifts',
+    roles: [USER_ROLES.ADMIN],
+  },
 
   // Machine Master & Maintenance
   {
@@ -177,6 +218,30 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
   {
     key: 'machine:manage-maintenance',
     description: 'Create and update machine maintenance and breakdown records',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine_attribute:read',
+    description: 'View tenant custom machine attribute definitions',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
+  },
+  {
+    key: 'machine_attribute:manage',
+    description: 'Create, update, reorder, and toggle custom machine attribute definitions',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+  },
+  {
+    key: 'machine_filter_set:read',
+    description: 'View and apply saved dynamic machine filter sets',
+    module: 'machines',
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
+  },
+  {
+    key: 'machine_filter_set:manage',
+    description: 'Create, edit, duplicate, and delete saved dynamic machine filter sets',
     module: 'machines',
     roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
   },
@@ -267,6 +332,13 @@ async function seedPermissions(): Promise<void> {
             key: item.key,
             description: item.description,
             module: item.module,
+          },
+        });
+
+        await tx.rolePermission.deleteMany({
+          where: {
+            permissionId: permission.id,
+            roleId: { notIn: [...item.roles] },
           },
         });
 

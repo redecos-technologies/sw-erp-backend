@@ -11,10 +11,14 @@ import {
   NotFoundError,
 } from '../../shared/errors/index.js';
 import {
-  allocateNextMachineCodeInTx,
+  listAllCompanyAttributeDefinitionsInTx,
+} from '../machine-attributes/machine-attributes.repository.js';
+import { validateAndNormalizeMachineCustomAttributes } from '../machine-attributes/machine-attributes.validator.js';
+import {
   createMachineInTx,
   createMaintenanceInTx,
   findMachineByIdInTx,
+  findMachineCodeConflictInTx,
   findMaintenanceByIdInTx,
   listMachinesInTx,
   listMachineStatusHistoryInTx,
@@ -24,29 +28,26 @@ import {
   updateMachineByIdInTx,
   updateMaintenanceByIdInTx,
 } from './machines.repository.js';
-import {
-  machineSpecificationsSchema,
-  type CreateMachineInput,
-  type CreateMaintenanceInput,
-  type ListMachinesQuery,
-  type ListMaintenanceQuery,
-  type ListStatusHistoryQuery,
-  type MachineSpecificationsInput,
-  type RestoreMachineInput,
-  type UpdateMachineInput,
-  type UpdateMachineStatusInput,
-  type UpdateMaintenanceInput,
+import type {
+  CreateMachineInput,
+  CreateMaintenanceInput,
+  ListMachinesQuery,
+  ListMaintenanceQuery,
+  ListStatusHistoryQuery,
+  RestoreMachineInput,
+  UpdateMachineInput,
+  UpdateMachineStatusInput,
+  UpdateMaintenanceInput,
 } from './machines.schemas.js';
 import {
-  MACHINE_STATUS,
+  MACHINE_OPERATIONAL_STATUS,
   MAINTENANCE_STATUS,
   type ListMachineMaintenanceResult,
   type ListMachinesResult,
   type ListMachineStatusHistoryResult,
   type MachineDetailDto,
   type MachineMaintenanceDto,
-  type MachineSpecificationsDto,
-  type MachineStatus,
+  type MachineOperationalStatus,
   type MaintenanceStatus,
 } from './machines.types.js';
 
@@ -58,31 +59,22 @@ const READ_ALLOWED_ROLES: readonly UserRoleId[] = [
 
 const WRITE_ALLOWED_ROLES: readonly UserRoleId[] = [USER_ROLES.OWNER, USER_ROLES.ADMIN];
 
-const ALLOWED_MACHINE_STATUS_TRANSITIONS: Record<MachineStatus, readonly MachineStatus[]> = {
-  [MACHINE_STATUS.ACTIVE]: [
-    MACHINE_STATUS.INACTIVE,
-    MACHINE_STATUS.UNDER_MAINTENANCE,
-    MACHINE_STATUS.BREAKDOWN,
-    MACHINE_STATUS.DECOMMISSIONED,
+const ALLOWED_MACHINE_STATUS_TRANSITIONS: Record<
+  MachineOperationalStatus,
+  readonly MachineOperationalStatus[]
+> = {
+  [MACHINE_OPERATIONAL_STATUS.ACTIVE]: [
+    MACHINE_OPERATIONAL_STATUS.MAINTENANCE,
+    MACHINE_OPERATIONAL_STATUS.BREAKDOWN,
   ],
-  [MACHINE_STATUS.INACTIVE]: [
-    MACHINE_STATUS.ACTIVE,
-    MACHINE_STATUS.UNDER_MAINTENANCE,
-    MACHINE_STATUS.DECOMMISSIONED,
+  [MACHINE_OPERATIONAL_STATUS.MAINTENANCE]: [
+    MACHINE_OPERATIONAL_STATUS.ACTIVE,
+    MACHINE_OPERATIONAL_STATUS.BREAKDOWN,
   ],
-  [MACHINE_STATUS.UNDER_MAINTENANCE]: [
-    MACHINE_STATUS.ACTIVE,
-    MACHINE_STATUS.INACTIVE,
-    MACHINE_STATUS.BREAKDOWN,
-    MACHINE_STATUS.DECOMMISSIONED,
+  [MACHINE_OPERATIONAL_STATUS.BREAKDOWN]: [
+    MACHINE_OPERATIONAL_STATUS.ACTIVE,
+    MACHINE_OPERATIONAL_STATUS.MAINTENANCE,
   ],
-  [MACHINE_STATUS.BREAKDOWN]: [
-    MACHINE_STATUS.ACTIVE,
-    MACHINE_STATUS.UNDER_MAINTENANCE,
-    MACHINE_STATUS.INACTIVE,
-    MACHINE_STATUS.DECOMMISSIONED,
-  ],
-  [MACHINE_STATUS.DECOMMISSIONED]: [],
 };
 
 const ALLOWED_MAINTENANCE_STATUS_TRANSITIONS: Record<
@@ -123,9 +115,15 @@ function mapMachineConflictError(error: unknown): never {
   }
   if (
     isUniqueConstraintError(error, 'machine_code') ||
-    isUniqueConstraintError(error, 'uq_machines_company_code')
+    isUniqueConstraintError(error, 'uq_machines_company_code') ||
+    isUniqueConstraintError(error, 'idx_machines_company_code_ci_unique')
   ) {
-    throw new ConflictError('Machine code conflict occurred; please retry.');
+    throw new ConflictError('A machine with this machine code already exists in your company.', [
+      {
+        path: 'machineCode',
+        message: 'A machine with this machine code already exists in your company.',
+      },
+    ]);
   }
   if (isUniqueConstraintError(error)) {
     throw new ConflictError('Machine violates a unique constraint.');
@@ -133,37 +131,48 @@ function mapMachineConflictError(error: unknown): never {
   throw error;
 }
 
-function normalizeSpecs(
-  input: MachineSpecificationsInput,
-  existing?: MachineSpecificationsDto | null,
-): Record<string, unknown> {
-  const merged: Record<string, unknown> = existing ? { ...existing } : {};
-
-  for (const [key, value] of Object.entries(input)) {
-    if (value === undefined) continue;
-    if (value === null) {
-      delete merged[key];
-    } else {
-      merged[key] = value;
-    }
-  }
-
-  merged['schemaVersion'] = input.schemaVersion ?? existing?.schemaVersion ?? 1;
-  return machineSpecificationsSchema.parse(merged);
-}
-
 function assertDateOrdering(
-  installationDate: string | null,
-  commissioningDate: string | null,
-  warrantyStartDate: string | null,
-  warrantyEndDate: string | null,
+  purchaseDate: string | null,
+  installDate: string | null,
+  warrantyStart: string | null,
+  warrantyEnd: string | null,
 ): void {
-  if (installationDate && commissioningDate && commissioningDate < installationDate) {
-    throw new BadRequestError('Commissioning date cannot precede installation date.');
+  if (purchaseDate && installDate && installDate < purchaseDate) {
+    throw new BadRequestError('Install date cannot precede purchase date.');
   }
-  if (warrantyStartDate && warrantyEndDate && warrantyEndDate < warrantyStartDate) {
+  if (warrantyStart && warrantyEnd && warrantyEnd < warrantyStart) {
     throw new BadRequestError('Warranty end date cannot precede warranty start date.');
   }
+}
+
+function isMergedSpecificationComplete(merged: {
+  machineSubtype: string | null;
+  axesConfiguration: string | null;
+  xTravelMm: number | null;
+  yTravelMm: number | null;
+  zTravelMm: number | null;
+  maxWorkpieceWeightKg: number | null;
+  maxSpindleRpm: number | null;
+  spindlePowerKw: string | null;
+  spindleTaper: string | null;
+  atcCapacity: number | null;
+  coolantTypes: string[];
+  hourlyRate: string | null;
+}): boolean {
+  return (
+    merged.machineSubtype !== null &&
+    merged.axesConfiguration !== null &&
+    merged.xTravelMm !== null &&
+    merged.yTravelMm !== null &&
+    merged.zTravelMm !== null &&
+    merged.maxWorkpieceWeightKg !== null &&
+    merged.maxSpindleRpm !== null &&
+    merged.spindlePowerKw !== null &&
+    merged.spindleTaper !== null &&
+    merged.atcCapacity !== null &&
+    merged.coolantTypes.length >= 1 &&
+    merged.hourlyRate !== null
+  );
 }
 
 export async function createMachine(input: CreateMachineInput): Promise<MachineDetailDto> {
@@ -172,38 +181,71 @@ export async function createMachine(input: CreateMachineInput): Promise<MachineD
 
   try {
     const created = await withTenantTransaction(async (tx) => {
-      const machineCode = await allocateNextMachineCodeInTx(tx, actor.companyId);
+      const definitions = await listAllCompanyAttributeDefinitionsInTx(tx, actor.companyId);
+      const customAttributes = validateAndNormalizeMachineCustomAttributes({
+        mode: 'create',
+        definitions,
+        existingAttributes: {},
+        incomingAttributes: input.customAttributes,
+      });
 
-      const specsValue =
-        input.specifications === undefined || input.specifications === null
-          ? Prisma.DbNull
-          : (normalizeSpecs(input.specifications) as Prisma.InputJsonValue);
+      const machineCode = input.machineCode.trim();
+      const existingCodeConflict = await findMachineCodeConflictInTx(
+        tx,
+        actor.companyId,
+        machineCode,
+      );
+      if (existingCodeConflict) {
+        throw new ConflictError('A machine with this machine code already exists in your company.', [
+          {
+            path: 'machineCode',
+            message: 'A machine with this machine code already exists in your company.',
+          },
+        ]);
+      }
 
       const createdMachine = await createMachineInTx(tx, {
         companyId: actor.companyId,
+        // Group 1: Identity & Status
         machineCode,
         machineName: input.machineName,
-        machineType: input.machineType,
-        machineCategory: input.machineCategory ?? null,
+        machineSubtype: input.machineSubtype,
         manufacturer: input.manufacturer ?? null,
         model: input.model ?? null,
+        shopFloorBay: input.shopFloorBay ?? null,
+        operationalStatus: input.operationalStatus,
+        // Group 2: Kinematics & Envelope
+        axesConfiguration: input.axesConfiguration,
+        xTravelMm: input.xTravelMm,
+        yTravelMm: input.yTravelMm,
+        zTravelMm: input.zTravelMm,
+        tableLengthMm: input.tableLengthMm ?? null,
+        tableWidthMm: input.tableWidthMm ?? null,
+        maxWorkpieceWeightKg: input.maxWorkpieceWeightKg,
+        // Group 3: Spindle, Tooling & Control
+        maxSpindleRpm: input.maxSpindleRpm,
+        spindlePowerKw: new Prisma.Decimal(input.spindlePowerKw),
+        spindleTaper: input.spindleTaper,
+        atcCapacity: input.atcCapacity,
+        coolantTypes: input.coolantTypes,
+        controllerBrand: input.controllerBrand ?? null,
+        controllerModel: input.controllerModel ?? null,
+        // Group 4: Commercial Costing
+        hourlyRate: new Prisma.Decimal(input.hourlyRate),
+        // Group 5: Asset & Admin
         serialNumber: input.serialNumber ?? null,
-        description: input.description ?? null,
-        specifications: specsValue,
-        locationName: input.locationName ?? null,
         purchaseDate: parseDateOnlyInput(input.purchaseDate) ?? null,
-        installationDate: parseDateOnlyInput(input.installationDate) ?? null,
-        commissioningDate: parseDateOnlyInput(input.commissioningDate) ?? null,
-        warrantyStartDate: parseDateOnlyInput(input.warrantyStartDate) ?? null,
-        warrantyEndDate: parseDateOnlyInput(input.warrantyEndDate) ?? null,
-        purchaseReference: input.purchaseReference ?? null,
+        installDate: parseDateOnlyInput(input.installDate) ?? null,
+        warrantyStart: parseDateOnlyInput(input.warrantyStart) ?? null,
+        warrantyEnd: parseDateOnlyInput(input.warrantyEnd) ?? null,
         purchaseCost:
           input.purchaseCost !== undefined && input.purchaseCost !== null
             ? new Prisma.Decimal(input.purchaseCost)
             : null,
         currencyCode: input.currencyCode ?? null,
-        status: MACHINE_STATUS.ACTIVE,
         notes: input.notes ?? null,
+        customAttributes: customAttributes as Prisma.InputJsonValue,
+        specIncomplete: false,
         createdById: actor.userId,
         updatedById: actor.userId,
       });
@@ -212,7 +254,7 @@ export async function createMachine(input: CreateMachineInput): Promise<MachineD
         companyId: actor.companyId,
         machineId: createdMachine.id,
         previousStatus: null,
-        newStatus: MACHINE_STATUS.ACTIVE,
+        newStatus: createdMachine.operationalStatus,
         reason: 'Initial machine registration',
         changedById: actor.userId,
       });
@@ -288,74 +330,129 @@ export async function updateMachine(
         throw new NotFoundError('Machine not found.');
       }
 
-      const resultingInstall =
-        input.installationDate !== undefined ? input.installationDate : existing.installationDate;
-      const resultingCommissioning =
-        input.commissioningDate !== undefined
-          ? input.commissioningDate
-          : existing.commissioningDate;
+      const resultingPurchaseDate =
+        input.purchaseDate !== undefined ? input.purchaseDate : existing.purchaseDate;
+      const resultingInstallDate =
+        input.installDate !== undefined ? input.installDate : existing.installDate;
       const resultingWarrantyStart =
-        input.warrantyStartDate !== undefined
-          ? input.warrantyStartDate
-          : existing.warrantyStartDate;
+        input.warrantyStart !== undefined ? input.warrantyStart : existing.warrantyStart;
       const resultingWarrantyEnd =
-        input.warrantyEndDate !== undefined ? input.warrantyEndDate : existing.warrantyEndDate;
+        input.warrantyEnd !== undefined ? input.warrantyEnd : existing.warrantyEnd;
 
       assertDateOrdering(
-        resultingInstall,
-        resultingCommissioning,
+        resultingPurchaseDate,
+        resultingInstallDate,
         resultingWarrantyStart,
         resultingWarrantyEnd,
       );
 
-      let specificationsUpdate: Prisma.NullableJsonNullValueInput | Prisma.InputJsonValue | undefined;
-      if (input.specifications === null) {
-        specificationsUpdate = Prisma.DbNull;
-      } else if (input.specifications !== undefined) {
-        specificationsUpdate = normalizeSpecs(
-          input.specifications,
-          existing.specifications,
-        ) as Prisma.InputJsonValue;
+      const mergedRequired = {
+        machineSubtype: input.machineSubtype ?? existing.machineSubtype,
+        axesConfiguration: input.axesConfiguration ?? existing.axesConfiguration,
+        xTravelMm: input.xTravelMm ?? existing.xTravelMm,
+        yTravelMm: input.yTravelMm ?? existing.yTravelMm,
+        zTravelMm: input.zTravelMm ?? existing.zTravelMm,
+        maxWorkpieceWeightKg: input.maxWorkpieceWeightKg ?? existing.maxWorkpieceWeightKg,
+        maxSpindleRpm: input.maxSpindleRpm ?? existing.maxSpindleRpm,
+        spindlePowerKw: input.spindlePowerKw ?? existing.spindlePowerKw,
+        spindleTaper: input.spindleTaper ?? existing.spindleTaper,
+        atcCapacity: input.atcCapacity ?? existing.atcCapacity,
+        coolantTypes: input.coolantTypes ?? existing.coolantTypes,
+        hourlyRate: input.hourlyRate ?? existing.hourlyRate,
+      };
+
+      const specIncomplete = !isMergedSpecificationComplete(mergedRequired);
+
+      let nextCustomAttributes: Record<string, unknown> | undefined;
+      if (input.customAttributes !== undefined) {
+        const definitions = await listAllCompanyAttributeDefinitionsInTx(tx, actor.companyId);
+        nextCustomAttributes = validateAndNormalizeMachineCustomAttributes({
+          mode: 'update',
+          definitions,
+          existingAttributes: existing.customAttributes,
+          incomingAttributes: input.customAttributes,
+        });
+      }
+
+      if (input.machineCode !== undefined) {
+        const nextCode = input.machineCode.trim();
+        const existingCodeConflict = await findMachineCodeConflictInTx(
+          tx,
+          actor.companyId,
+          nextCode,
+          machineId,
+        );
+        if (existingCodeConflict) {
+          throw new ConflictError(
+            'A machine with this machine code already exists in your company.',
+            [
+              {
+                path: 'machineCode',
+                message: 'A machine with this machine code already exists in your company.',
+              },
+            ],
+          );
+        }
       }
 
       const data: Prisma.MachineUncheckedUpdateManyInput = {
+        ...(input.machineCode !== undefined ? { machineCode: input.machineCode.trim() } : {}),
         ...(input.machineName !== undefined ? { machineName: input.machineName } : {}),
-        ...(input.machineType !== undefined ? { machineType: input.machineType } : {}),
-        ...(input.machineCategory !== undefined
-          ? { machineCategory: input.machineCategory }
-          : {}),
+        ...(input.machineSubtype !== undefined ? { machineSubtype: input.machineSubtype } : {}),
         ...(input.manufacturer !== undefined ? { manufacturer: input.manufacturer } : {}),
         ...(input.model !== undefined ? { model: input.model } : {}),
+        ...(input.shopFloorBay !== undefined ? { shopFloorBay: input.shopFloorBay } : {}),
+        ...(input.operationalStatus !== undefined
+          ? { operationalStatus: input.operationalStatus }
+          : {}),
+        ...(input.axesConfiguration !== undefined
+          ? { axesConfiguration: input.axesConfiguration }
+          : {}),
+        ...(input.xTravelMm !== undefined ? { xTravelMm: input.xTravelMm } : {}),
+        ...(input.yTravelMm !== undefined ? { yTravelMm: input.yTravelMm } : {}),
+        ...(input.zTravelMm !== undefined ? { zTravelMm: input.zTravelMm } : {}),
+        ...(input.tableLengthMm !== undefined ? { tableLengthMm: input.tableLengthMm } : {}),
+        ...(input.tableWidthMm !== undefined ? { tableWidthMm: input.tableWidthMm } : {}),
+        ...(input.maxWorkpieceWeightKg !== undefined
+          ? { maxWorkpieceWeightKg: input.maxWorkpieceWeightKg }
+          : {}),
+        ...(input.maxSpindleRpm !== undefined ? { maxSpindleRpm: input.maxSpindleRpm } : {}),
+        ...(input.spindlePowerKw !== undefined
+          ? { spindlePowerKw: new Prisma.Decimal(input.spindlePowerKw) }
+          : {}),
+        ...(input.spindleTaper !== undefined ? { spindleTaper: input.spindleTaper } : {}),
+        ...(input.atcCapacity !== undefined ? { atcCapacity: input.atcCapacity } : {}),
+        ...(input.coolantTypes !== undefined ? { coolantTypes: input.coolantTypes } : {}),
+        ...(input.controllerBrand !== undefined ? { controllerBrand: input.controllerBrand } : {}),
+        ...(input.controllerModel !== undefined ? { controllerModel: input.controllerModel } : {}),
+        ...(input.hourlyRate !== undefined
+          ? { hourlyRate: new Prisma.Decimal(input.hourlyRate) }
+          : {}),
         ...(input.serialNumber !== undefined ? { serialNumber: input.serialNumber } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(specificationsUpdate !== undefined ? { specifications: specificationsUpdate } : {}),
-        ...(input.locationName !== undefined ? { locationName: input.locationName } : {}),
         ...(input.purchaseDate !== undefined
           ? { purchaseDate: parseDateOnlyInput(input.purchaseDate) ?? null }
           : {}),
-        ...(input.installationDate !== undefined
-          ? { installationDate: parseDateOnlyInput(input.installationDate) ?? null }
+        ...(input.installDate !== undefined
+          ? { installDate: parseDateOnlyInput(input.installDate) ?? null }
           : {}),
-        ...(input.commissioningDate !== undefined
-          ? { commissioningDate: parseDateOnlyInput(input.commissioningDate) ?? null }
+        ...(input.warrantyStart !== undefined
+          ? { warrantyStart: parseDateOnlyInput(input.warrantyStart) ?? null }
           : {}),
-        ...(input.warrantyStartDate !== undefined
-          ? { warrantyStartDate: parseDateOnlyInput(input.warrantyStartDate) ?? null }
-          : {}),
-        ...(input.warrantyEndDate !== undefined
-          ? { warrantyEndDate: parseDateOnlyInput(input.warrantyEndDate) ?? null }
-          : {}),
-        ...(input.purchaseReference !== undefined
-          ? { purchaseReference: input.purchaseReference }
+        ...(input.warrantyEnd !== undefined
+          ? { warrantyEnd: parseDateOnlyInput(input.warrantyEnd) ?? null }
           : {}),
         ...(input.purchaseCost !== undefined
           ? {
-              purchaseCost:
-                input.purchaseCost !== null ? new Prisma.Decimal(input.purchaseCost) : null,
-            }
+            purchaseCost:
+              input.purchaseCost !== null ? new Prisma.Decimal(input.purchaseCost) : null,
+          }
           : {}),
         ...(input.currencyCode !== undefined ? { currencyCode: input.currencyCode } : {}),
         ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(nextCustomAttributes !== undefined
+          ? { customAttributes: nextCustomAttributes as Prisma.InputJsonValue }
+          : {}),
+        specIncomplete,
         updatedById: actor.userId,
       };
 
@@ -363,6 +460,21 @@ export async function updateMachine(
       if (!saved) {
         throw new NotFoundError('Machine not found.');
       }
+
+      if (
+        input.operationalStatus !== undefined &&
+        input.operationalStatus !== existing.operationalStatus
+      ) {
+        await recordMachineStatusHistoryInTx(tx, {
+          companyId: actor.companyId,
+          machineId,
+          previousStatus: existing.operationalStatus,
+          newStatus: input.operationalStatus,
+          reason: 'Updated via machine edit',
+          changedById: actor.userId,
+        });
+      }
+
       return saved;
     });
 
@@ -395,27 +507,10 @@ export async function archiveMachine(machineId: string): Promise<{ alreadyArchiv
       return { found: true as const, alreadyArchived: true };
     }
 
-    const nextStatus =
-      existing.status === MACHINE_STATUS.DECOMMISSIONED
-        ? MACHINE_STATUS.DECOMMISSIONED
-        : MACHINE_STATUS.INACTIVE;
-
     await updateMachineByIdInTx(tx, actor.companyId, machineId, {
-      status: nextStatus,
       archivedAt: new Date(),
       updatedById: actor.userId,
     });
-
-    if (nextStatus !== existing.status) {
-      await recordMachineStatusHistoryInTx(tx, {
-        companyId: actor.companyId,
-        machineId,
-        previousStatus: existing.status,
-        newStatus: nextStatus,
-        reason: 'Machine archived',
-        changedById: actor.userId,
-      });
-    }
 
     return { found: true as const, alreadyArchived: false };
   });
@@ -450,16 +545,12 @@ export async function restoreMachine(
       throw new NotFoundError('Machine not found.');
     }
 
-    if (existing.status === MACHINE_STATUS.DECOMMISSIONED) {
-      throw new ConflictError('Decommissioned machines cannot be restored.');
-    }
-
-    if (existing.archivedAt === null && existing.status !== MACHINE_STATUS.INACTIVE) {
-      throw new ConflictError('Only archived or inactive machines can be restored.');
+    if (existing.archivedAt === null) {
+      throw new ConflictError('Only archived machines can be restored.');
     }
 
     const saved = await updateMachineByIdInTx(tx, actor.companyId, machineId, {
-      status: MACHINE_STATUS.ACTIVE,
+      operationalStatus: MACHINE_OPERATIONAL_STATUS.ACTIVE,
       archivedAt: null,
       updatedById: actor.userId,
     });
@@ -467,15 +558,17 @@ export async function restoreMachine(
       throw new NotFoundError('Machine not found.');
     }
 
-    await recordMachineStatusHistoryInTx(tx, {
-      companyId: actor.companyId,
-      machineId,
-      previousStatus: existing.status,
-      newStatus: MACHINE_STATUS.ACTIVE,
-      reason: input?.reason ?? 'Machine restored',
-      notes: input?.notes ?? null,
-      changedById: actor.userId,
-    });
+    if (existing.operationalStatus !== MACHINE_OPERATIONAL_STATUS.ACTIVE) {
+      await recordMachineStatusHistoryInTx(tx, {
+        companyId: actor.companyId,
+        machineId,
+        previousStatus: existing.operationalStatus,
+        newStatus: MACHINE_OPERATIONAL_STATUS.ACTIVE,
+        reason: input?.reason ?? 'Machine restored',
+        notes: input?.notes ?? null,
+        changedById: actor.userId,
+      });
+    }
 
     return saved;
   });
@@ -505,28 +598,20 @@ export async function updateMachineStatus(
       throw new NotFoundError('Machine not found.');
     }
 
-    if (existing.status === input.status) {
-      throw new BadRequestError(`Machine is already in status ${input.status}.`);
+    if (existing.operationalStatus === input.operationalStatus) {
+      throw new BadRequestError(`Machine is already in status ${input.operationalStatus}.`);
     }
 
-    const allowedTargets = ALLOWED_MACHINE_STATUS_TRANSITIONS[existing.status];
-    if (!allowedTargets.includes(input.status)) {
+    const allowedTargets = ALLOWED_MACHINE_STATUS_TRANSITIONS[existing.operationalStatus];
+    if (!allowedTargets.includes(input.operationalStatus)) {
       throw new ConflictError(
-        `Cannot transition machine status from ${existing.status} to ${input.status}.`,
+        `Cannot transition machine status from ${existing.operationalStatus} to ${input.operationalStatus}.`,
       );
     }
 
     const now = new Date();
-    const archivedAt =
-      input.status === MACHINE_STATUS.INACTIVE
-        ? (existing.archivedAt ?? now)
-        : input.status === MACHINE_STATUS.DECOMMISSIONED
-          ? (existing.archivedAt ?? null)
-          : null;
-
     const saved = await updateMachineByIdInTx(tx, actor.companyId, machineId, {
-      status: input.status,
-      archivedAt,
+      operationalStatus: input.operationalStatus,
       updatedById: actor.userId,
     });
     if (!saved) {
@@ -536,8 +621,8 @@ export async function updateMachineStatus(
     await recordMachineStatusHistoryInTx(tx, {
       companyId: actor.companyId,
       machineId,
-      previousStatus: existing.status,
-      newStatus: input.status,
+      previousStatus: existing.operationalStatus,
+      newStatus: input.operationalStatus,
       reason: input.reason ?? null,
       notes: input.notes ?? null,
       changedById: actor.userId,
@@ -551,10 +636,10 @@ export async function updateMachineStatus(
     {
       companyId: actor.companyId,
       machineId,
-      newStatus: input.status,
+      newStatus: input.operationalStatus,
       actorUserId: actor.userId,
     },
-    'Machine status updated',
+    'Machine operational status updated',
   );
 
   return updated;
@@ -603,10 +688,6 @@ export async function createMaintenanceRecord(
     const machine = await findMachineByIdInTx(tx, actor.companyId, machineId);
     if (!machine) {
       throw new NotFoundError('Machine not found.');
-    }
-
-    if (machine.status === MACHINE_STATUS.DECOMMISSIONED) {
-      throw new ConflictError('Cannot log maintenance on a decommissioned machine.');
     }
 
     const startedAt = input.startedAt ? new Date(input.startedAt) : null;

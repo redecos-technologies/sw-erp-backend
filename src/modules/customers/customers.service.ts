@@ -29,6 +29,7 @@ import {
   type CustomerDetailDto,
   type ListCustomersResult,
 } from './customers.types.js';
+import { syncManualGstCacheFromCustomerInTx } from '../gst/gst.repository.js';
 
 const READ_ALLOWED_ROLES: readonly UserRoleId[] = [
   USER_ROLES.OWNER,
@@ -99,7 +100,22 @@ export async function createCustomer(input: CreateCustomerInput): Promise<Custom
         updatedById: actor.userId,
       };
 
-      return createCustomerInTx(tx, data);
+      const customer = await createCustomerInTx(tx, data);
+      if (customer.gstin) {
+        await syncManualGstCacheFromCustomerInTx(tx, actor.companyId, actor.userId, {
+          gstin: customer.gstin,
+          legalName: customer.customerName,
+          tradeName: customer.displayName,
+          addressLine1: customer.billingAddress.addressLine1,
+          addressLine2: customer.billingAddress.addressLine2,
+          city: customer.billingAddress.city,
+          district: customer.billingAddress.district,
+          state: customer.billingAddress.state,
+          stateCode: customer.billingAddress.stateCode,
+          pincode: customer.billingAddress.postalCode,
+        });
+      }
+      return customer;
     });
 
     logger.info(
@@ -199,6 +215,26 @@ export async function updateCustomer(
       const saved = await updateCustomerByIdInTx(tx, actor.companyId, customerId, data);
       if (!saved) {
         throw new NotFoundError('Customer not found.');
+      }
+      if (
+        saved.gstin &&
+        (input.gstin !== undefined ||
+          input.customerName !== undefined ||
+          input.displayName !== undefined ||
+          input.billingAddress !== undefined)
+      ) {
+        await syncManualGstCacheFromCustomerInTx(tx, actor.companyId, actor.userId, {
+          gstin: saved.gstin,
+          legalName: saved.customerName,
+          tradeName: saved.displayName,
+          addressLine1: saved.billingAddress.addressLine1,
+          addressLine2: saved.billingAddress.addressLine2,
+          city: saved.billingAddress.city,
+          district: saved.billingAddress.district,
+          state: saved.billingAddress.state,
+          stateCode: saved.billingAddress.stateCode,
+          pincode: saved.billingAddress.postalCode,
+        });
       }
       return saved;
     });

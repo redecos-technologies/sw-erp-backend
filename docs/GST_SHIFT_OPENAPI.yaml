@@ -1,0 +1,109 @@
+openapi: 3.1.0
+info:
+  title: Single Window ERP — GSTIN Lookup Cache & Shift Management API
+  version: 1.0.0
+  description: Tenant-isolated REST endpoints for GSTIN internal cache lookup and Shift Scheduling.
+servers:
+  - url: http://localhost:5000/api/v1
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    CreateShiftDefinitionRequest:
+      type: object
+      required: [shiftCode, shiftName, startTime, endTime]
+      properties:
+        shiftCode: { type: string, pattern: '^[A-Z0-9_-]{1,32}$' }
+        shiftName: { type: string, maxLength: 100 }
+        startTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        endTime: { type: string, pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }
+        colorHex: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+        description: { type: string, nullable: true }
+paths:
+  /gst/lookup/{gstin}:
+    get:
+      summary: Search tenant-scoped internal GSTIN cache (Owner/Admin)
+      parameters:
+        - in: path
+          name: gstin
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Cache hit or miss result }
+        '422': { description: Invalid GSTIN format }
+  /shifts/definitions:
+    get:
+      summary: List shift definitions (Owner/Admin)
+      responses:
+        '200': { description: Shift definition list }
+    post:
+      summary: Create shift definition (Admin only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateShiftDefinitionRequest' }
+      responses:
+        '201': { description: Created shift definition }
+  /shifts/definitions/{id}:
+    patch:
+      summary: Update or deactivate shift definition without altering historical snapshots (Admin only)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated shift definition }
+  /shifts/templates:
+    get:
+      summary: Retrieve 7-day weekly & weekend template (Owner/Admin)
+      responses:
+        '200': { description: Weekly template days }
+    put:
+      summary: Save weekly & weekend shift template (Admin only)
+      responses:
+        '200': { description: Saved template }
+  /shifts/templates/apply:
+    post:
+      summary: Apply weekly template to a date range (Admin only)
+      responses:
+        '200': { description: Scheduled range summary }
+  /shifts/schedules:
+    get:
+      summary: List shift schedules for a date range (Owner/Admin)
+      parameters:
+        - in: query
+          name: startDate
+          required: true
+          schema: { type: string, format: date }
+        - in: query
+          name: endDate
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200': { description: Schedule range with unscheduled day flags }
+    post:
+      summary: Assign shift(s) to date or range (Admin only)
+      responses:
+        '201': { description: Assigned schedules }
+  /shifts/schedules/override:
+    put:
+      summary: Override shifts for an individual date (Admin only)
+      responses:
+        '200': { description: Updated date schedule summary }
+  /shifts/timeline:
+    get:
+      summary: Retrieve resolved 24-hour shift timeline for machine visualization (Owner/Admin)
+      parameters:
+        - in: query
+          name: date
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        '200': { description: Timeline segments, overnight carry-overs, unscheduled gaps, and legend }

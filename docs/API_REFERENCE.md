@@ -18,6 +18,7 @@ This document describes every REST API endpoint currently implemented in the Sin
 10. [Customers Endpoints (`/api/v1/customers`)](#10-customers-endpoints-apiv1customers)
 11. [Machines & Maintenance Endpoints (`/api/v1/machines`)](#11-machines--maintenance-endpoints-apiv1machines)
 12. [Tools Endpoints (`/api/v1/tools`)](#12-tools-endpoints-apiv1tools)
+13. [Work Orders Endpoints (`/api/v1/work-orders`)](#13-work-orders-endpoints-apiv1work-orders)
 
 ---
 
@@ -1035,3 +1036,22 @@ All tool endpoints require `authenticate` (`erp_access` JWT) + `resolveCompany` 
 - `PATCH /api/v1/tools/:id/condition`, `PATCH /api/v1/tools/:id/status` — Audited condition and lifecycle status transitions (`IN_USE` blocked from manual assignment).
 - `POST /api/v1/tools/:id/life/consume`, `POST /api/v1/tools/:id/life/adjustments`, `GET /api/v1/tools/:id/life/history` — Row-locked (`FOR UPDATE`) atomic decimal life consumption (with `sourceId` idempotency) and manual adjustments.
 - `POST /api/v1/tools/:id/resharpening`, `GET /api/v1/tools/:id/resharpening-history`, `GET /api/v1/tools/:id/history` — Resharpening/refurbishment logs (with additive `lifeRestoredHours`) and unified paginated tool timeline (`tool_history`).
+
+---
+
+## 13. Work Orders Endpoints (`/api/v1/work-orders`)
+
+All Work Order endpoints require `authenticate` (`erp_access` JWT) + `resolveCompany` and enforce PostgreSQL `FORCE ROW LEVEL SECURITY` (`work_orders`, `work_order_parts`, `customers`, `company_sequences`) alongside composite `(company_id, customer_id)` and `(company_id, work_order_id)` foreign keys. See [WORK_ORDER_MODULE_API.md](file:///c:/single-window-erp/sw-erp-backend/docs/WORK_ORDER_MODULE_API.md) and [WORK_ORDER_OPENAPI.yaml](file:///c:/single-window-erp/sw-erp-backend/docs/WORK_ORDER_OPENAPI.yaml).
+
+- `POST /api/v1/work-orders`, `GET /api/v1/work-orders`, `GET /api/v1/work-orders/summary`, `GET /api/v1/work-orders/:id`, `PATCH /api/v1/work-orders/:id` — Roles `1, 2` write; `1–6` read. Atomic `WO-000001` sequencing, empty `DRAFT` supported (`dueDate` optional order-level reference), restricted edit (`dueDate`, `customerPoNumber`, `customerPoDate`, `notes`) in `RELEASED`, read-only in `CANCELLED`; `priority` and overdue metrics derive from active `work_order_parts`.
+- `POST /api/v1/work-orders/:id/release`, `POST /api/v1/work-orders/:id/cancel` — Roles `1, 2`. Row-locked lifecycle transitions (`>= 1` active part + active customer required for release; `cancellationReason` required for cancel).
+- `GET /api/v1/work-orders/:id/parts`, `GET /api/v1/work-orders/:id/parts/:partId`, `POST /api/v1/work-orders/:id/parts`, `PATCH /api/v1/work-orders/:id/parts/:partId`, `DELETE /api/v1/work-orders/:id/parts/:partId` — Parent-row-locked part line management with independent required per-part `priority` (`STRICT` | `FLEXIBLE` | `URGENT`) and `dueDate` (`>= orderDate`), unit-specific quantity checks, and `DRAFT`-only soft-archive on `DELETE`.
+
+---
+
+## 14. GSTIN Lookup Cache (`/api/v1/gst`) & Shift Management (`/api/v1/shifts`)
+
+See [GST_AND_SHIFT_MANAGEMENT_API.md](file:///c:/single-window-erp/sw-erp-backend/docs/GST_AND_SHIFT_MANAGEMENT_API.md) and [GST_SHIFT_OPENAPI.yaml](file:///c:/single-window-erp/sw-erp-backend/docs/GST_SHIFT_OPENAPI.yaml).
+
+- `GET /api/v1/gst/lookup/:gstin` — Roles `1, 2`. Validates & normalizes GSTIN (`trim().toUpperCase()`), queries tenant-scoped `gst_cache` (`FORCE ROW LEVEL SECURITY`), and leaves external paid provider integration disabled (`DisabledExternalGstProvider`). Creating/updating a Customer transactionally persists `MANUAL` / `UNVERIFIED` entries into `gst_cache` without overwriting `VERIFIED` entries.
+- `GET/POST/PATCH /api/v1/shifts/definitions`, `GET/PUT /api/v1/shifts/templates`, `POST /api/v1/shifts/templates/apply`, `GET/POST /api/v1/shifts/schedules`, `PUT /api/v1/shifts/schedules/override`, `GET /api/v1/shifts/timeline` — Role `1` (Owner) read/monitor; Role `2` (Admin) manage. Supports overnight shifts (`endTime < startTime`), historical schedule snapshots, weekend rules, date overrides, midnight-aware overlap checks, and 24-hour machine timeline segmentation.

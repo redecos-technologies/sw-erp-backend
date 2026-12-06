@@ -240,6 +240,10 @@ describe('Customer Module — Schemas, RBAC & Service Logic', () => {
             customer: {
               create: vi.fn().mockResolvedValue(row),
             },
+            gstCache: {
+              findFirst: vi.fn().mockResolvedValue(null),
+              create: vi.fn().mockResolvedValue({ id: randomUUID() }),
+            },
           } as unknown as Prisma.TransactionClient;
           return cb(tx);
         },

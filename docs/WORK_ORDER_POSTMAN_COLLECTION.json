@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "Single Window ERP — Stage 3A Work Orders",
+    "_postman_id": "8a9f5a40-3a01-4c9d-9f4e-stage3a00001",
+    "description": "Stage 3A Work Order & Work Order Parts collection (12 endpoints).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "token", "value": "" },
+    { "key": "customerId", "value": "" },
+    { "key": "workOrderId", "value": "" },
+    { "key": "partId", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "1. Create Work Order (DRAFT)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"title\": \"Hydraulic Manifold Lot\",\n  \"customerPoNumber\": \"PO-2026-101\",\n  \"customerPoDate\": \"2026-11-28\",\n  \"orderDate\": \"2026-11-28\",\n  \"dueDate\": \"2026-12-20\",\n  \"notes\": \"Customer requested CMM inspection report\"\n}"
+        }
+      }
+    },
+    {
+      "name": "2. List Work Orders",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/work-orders?page=1&limit=20"
+      }
+    },
+    {
+      "name": "3. Get Work Order Summary",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/work-orders/summary"
+      }
+    },
+    {
+      "name": "4. Get Work Order Detail",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}"
+      }
+    },
+    {
+      "name": "5. Add Work Order Part (DRAFT)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/parts",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"partNumber\": \"MAN-101-A\",\n  \"partName\": \"Manifold Housing\",\n  \"drawingNumber\": \"DRW-MAN-101\",\n  \"drawingRevision\": \"R01\",\n  \"material\": \"Al 6061-T6\",\n  \"requiredQuantity\": \"25\",\n  \"unitOfMeasure\": \"NOS\",\n  \"priority\": \"STRICT\",\n  \"dueDate\": \"2026-12-20\",\n  \"technicalNotes\": \"Clear anodize MIL-A-8625 Type II\"\n}"
+        }
+      }
+    },
+    {
+      "name": "6. List Work Order Parts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/parts"
+      }
+    },
+    {
+      "name": "7. Get Single Work Order Part",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/parts/{{partId}}"
+      }
+    },
+    {
+      "name": "8. Update Work Order Part (DRAFT)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/parts/{{partId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"drawingRevision\": \"R02\",\n  \"requiredQuantity\": \"30\"\n}"
+        }
+      }
+    },
+    {
+      "name": "9. Remove Work Order Part (Soft Archive)",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/parts/{{partId}}"
+      }
+    },
+    {
+      "name": "10. Release Work Order",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/release",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"notes\": \"Released to production planning\"\n}"
+        }
+      }
+    },
+    {
+      "name": "11. Update Work Order (Restricted on RELEASED)",
+      "request": {
+        "method": "PATCH",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"dueDate\": \"2026-12-25\",\n  \"notes\": \"Expedited by customer\"\n}"
+        }
+      }
+    },
+    {
+      "name": "12. Cancel Work Order",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{baseUrl}}/work-orders/{{workOrderId}}/cancel",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"cancellationReason\": \"Customer cancelled purchase order\"\n}"
+        }
+      }
+    }
+  ]
+}
