@@ -427,7 +427,7 @@ describe('Machine Filter Builder — Unit Suite', () => {
   });
 
   describe('Service RBAC guards', () => {
-    it('denies filter read/filter execution to Shop Floor IC and QC, and denies writes to Planner', async () => {
+    it('denies filter read/filter execution and filter set writes to Shop Floor IC, QC, and Dispatch', async () => {
       await expect(
         runAs(USER_ROLES.SHOP_FLOOR_IC, () => machineFiltersService.listMachineFilterSets()),
       ).rejects.toThrow(ForbiddenError);
@@ -444,29 +444,33 @@ describe('Machine Filter Builder — Unit Suite', () => {
         ),
       ).rejects.toThrow(ForbiddenError);
 
-      await expect(
-        runAs(USER_ROLES.PROGRAMMER_PLANNER, () =>
-          machineFiltersService.createMachineFilterSet({
-            name: 'Planner Cannot Save',
-            filterConfig: {
-              logic: 'AND',
-              conditions: [{ source: 'STANDARD', field: 'machineSubtype', operator: 'IS', value: 'VMC' }],
-            },
-          }),
-        ),
-      ).rejects.toThrow(ForbiddenError);
+      for (const deniedRole of [
+        USER_ROLES.SHOP_FLOOR_IC,
+        USER_ROLES.QC,
+        USER_ROLES.DISPATCH_BILLING,
+      ]) {
+        await expect(
+          runAs(deniedRole, () =>
+            machineFiltersService.createMachineFilterSet({
+              name: 'Non-Planner Cannot Save',
+              filterConfig: {
+                logic: 'AND',
+                conditions: [
+                  { source: 'STANDARD', field: 'machineSubtype', operator: 'IS', value: 'VMC' },
+                ],
+              },
+            }),
+          ),
+        ).rejects.toThrow(ForbiddenError);
 
-      await expect(
-        runAs(USER_ROLES.PROGRAMMER_PLANNER, () =>
-          machineFiltersService.duplicateMachineFilterSet(randomUUID()),
-        ),
-      ).rejects.toThrow(ForbiddenError);
+        await expect(
+          runAs(deniedRole, () => machineFiltersService.duplicateMachineFilterSet(randomUUID())),
+        ).rejects.toThrow(ForbiddenError);
 
-      await expect(
-        runAs(USER_ROLES.PROGRAMMER_PLANNER, () =>
-          machineFiltersService.deleteMachineFilterSet(randomUUID()),
-        ),
-      ).rejects.toThrow(ForbiddenError);
+        await expect(
+          runAs(deniedRole, () => machineFiltersService.deleteMachineFilterSet(randomUUID())),
+        ).rejects.toThrow(ForbiddenError);
+      }
     });
   });
 });

@@ -315,6 +315,15 @@ describe('Stage 3A Work Orders — Schemas, RBAC & Lifecycle Business Rules', ()
       ]) {
         const fetched = await runAs(roleId, () => workOrdersService.getWorkOrderById(wo.id));
         expect(fetched.id).toBe(wo.id);
+        if (roleId === USER_ROLES.DISPATCH_BILLING) {
+          expect(fetched.customer).not.toBeNull();
+          expect(fetched.customerId).toBe(wo.customerId);
+        } else {
+          expect(fetched.customer).toBeNull();
+          expect(fetched.customerId).toBeNull();
+          expect(fetched.customerPoNumber).toBeNull();
+          expect(fetched.customerPoDate).toBeNull();
+        }
 
         await expect(
           runAs(roleId, () =>

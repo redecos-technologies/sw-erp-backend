@@ -34,7 +34,6 @@ import { syncManualGstCacheFromCustomerInTx } from '../gst/gst.repository.js';
 const READ_ALLOWED_ROLES: readonly UserRoleId[] = [
   USER_ROLES.OWNER,
   USER_ROLES.ADMIN,
-  USER_ROLES.PROGRAMMER_PLANNER,
   USER_ROLES.DISPATCH_BILLING,
 ];
 

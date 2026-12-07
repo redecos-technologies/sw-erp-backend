@@ -25,7 +25,6 @@ customersRouter.use(authenticate, resolveCompany);
 const CUSTOMER_READ_ROLES = [
   USER_ROLES.OWNER,
   USER_ROLES.ADMIN,
-  USER_ROLES.PROGRAMMER_PLANNER,
   USER_ROLES.DISPATCH_BILLING,
 ] as const;
 

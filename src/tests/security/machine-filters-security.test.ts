@@ -652,24 +652,48 @@ describe('Dynamic Machine Filter Builder & Saved Filter Sets — Live PostgreSQL
       });
     expect(nonFilterableAttrRes.status).toBe(422);
 
-    // RBAC: Shop Floor denied; Planner allowed to filter & list sets, denied to save/edit/delete sets
+    // RBAC: Shop Floor denied; Planner allowed to filter, list, and manage saved filter sets
     const shopFilterRes = await request(app)
       .post('/api/v1/machines/filter')
       .set('Authorization', `Bearer ${shopFloorAToken}`)
       .send({});
     expect(shopFilterRes.status).toBe(403);
 
-    const plannerSaveRes = await request(app)
+    const shopSaveRes = await request(app)
       .post('/api/v1/machine-filter-sets')
-      .set('Authorization', `Bearer ${plannerAToken}`)
+      .set('Authorization', `Bearer ${shopFloorAToken}`)
       .send({
-        name: 'Planner Try Save',
+        name: 'Shop Floor Try Save',
         filterConfig: {
           logic: 'AND',
           conditions: [{ source: 'STANDARD', field: 'machineSubtype', operator: 'IS', value: 'VMC' }],
         },
       });
-    expect(plannerSaveRes.status).toBe(403);
+    expect(shopSaveRes.status).toBe(403);
+
+    const plannerSaveRes = await request(app)
+      .post('/api/v1/machine-filter-sets')
+      .set('Authorization', `Bearer ${plannerAToken}`)
+      .send({
+        name: 'Planner Saved Filter',
+        filterConfig: {
+          logic: 'AND',
+          conditions: [{ source: 'STANDARD', field: 'machineSubtype', operator: 'IS', value: 'VMC' }],
+        },
+      });
+    expect(plannerSaveRes.status).toBe(201);
+    const plannerFsId = plannerSaveRes.body.data.id as string;
+
+    const plannerPatchRes = await request(app)
+      .patch(`/api/v1/machine-filter-sets/${plannerFsId}`)
+      .set('Authorization', `Bearer ${plannerAToken}`)
+      .send({ name: 'Planner Saved Filter Updated' });
+    expect(plannerPatchRes.status).toBe(200);
+
+    const plannerDeleteRes = await request(app)
+      .delete(`/api/v1/machine-filter-sets/${plannerFsId}`)
+      .set('Authorization', `Bearer ${plannerAToken}`);
+    expect(plannerDeleteRes.status).toBe(200);
 
     // Test 10: Save, Load, Edit, Duplicate, Delete Filter Set
     const createFsRes = await request(app)

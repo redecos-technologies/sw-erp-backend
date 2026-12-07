@@ -47,6 +47,26 @@ const QC_ELIGIBILITY_ROLES: readonly UserRoleId[] = [
   USER_ROLES.DISPATCH_BILLING,
 ];
 const QC_CLAIM_ROLES: readonly UserRoleId[] = [USER_ROLES.DISPATCH_BILLING];
+const CUSTOMER_VISIBLE_QC_ROLES: readonly UserRoleId[] = [
+  USER_ROLES.OWNER,
+  USER_ROLES.ADMIN,
+  USER_ROLES.DISPATCH_BILLING,
+];
+
+export function canViewCustomerOnQc(roleId: UserRoleId): boolean {
+  return CUSTOMER_VISIBLE_QC_ROLES.includes(roleId);
+}
+
+function redactQcCustomerFields<
+  T extends { customerId: string | null; customerCode: string | null; customerName: string | null },
+>(dto: T): T {
+  return {
+    ...dto,
+    customerId: null,
+    customerCode: null,
+    customerName: null,
+  };
+}
 
 function assertRoles(roleId: UserRoleId, allowed: readonly UserRoleId[], message: string): void {
   if (!allowed.includes(roleId)) {
@@ -217,6 +237,7 @@ export async function listQcSubmissions(query: ListQcSubmissionsQuery): Promise<
     listQcSubmissionsInTx(tx, actor.companyId, query.workOrderId),
   );
 
+  const includeCustomerData = canViewCustomerOnQc(actor.roleId);
   const search = query.search?.trim().toLowerCase() ?? '';
   const allItems = rows.map(buildSubmissionSummaryFromRow).filter((item) => {
     if (query.status !== 'ALL' && item.qcStatus !== query.status) {
@@ -227,7 +248,7 @@ export async function listQcSubmissions(query: ListQcSubmissionsQuery): Promise<
         item.workOrderNumber,
         item.partNumber,
         item.partDescription,
-        item.customerName,
+        ...(includeCustomerData && item.customerName ? [item.customerName] : []),
       ]
         .join(' ')
         .toLowerCase();
@@ -239,9 +260,10 @@ export async function listQcSubmissions(query: ListQcSubmissionsQuery): Promise<
   const totalItems = allItems.length;
   const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / query.limit);
   const start = (query.page - 1) * query.limit;
+  const paged = allItems.slice(start, start + query.limit);
 
   return {
-    items: allItems.slice(start, start + query.limit),
+    items: includeCustomerData ? paged : paged.map(redactQcCustomerFields),
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -284,12 +306,15 @@ export async function getQcSubmissionDetail(submissionId: string): Promise<QcSub
     'Only Owner, Admin, and QC can view QC submission details.',
   );
 
+  const includeCustomerData = canViewCustomerOnQc(actor.roleId);
+
   return withTenantTransaction(async (tx) => {
     const row = await findQcSubmissionDetailRowInTx(tx, actor.companyId, submissionId);
     if (!row) {
       throw new NotFoundError('QC submission not found.');
     }
-    return toSubmissionDetailDto(row);
+    const detail = toSubmissionDetailDto(row);
+    return includeCustomerData ? detail : redactQcCustomerFields(detail);
   });
 }
 

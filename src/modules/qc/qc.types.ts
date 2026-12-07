@@ -57,9 +57,9 @@ export interface QcSubmissionListItemDto {
   companyId: string;
   workOrderId: string;
   workOrderNumber: string;
-  customerId: string;
-  customerCode: string;
-  customerName: string;
+  customerId: string | null;
+  customerCode: string | null;
+  customerName: string | null;
   workOrderPartId: string;
   partNumber: string;
   partDescription: string;
@@ -101,9 +101,9 @@ export interface QcInvoiceEligiblePartDto {
   qcSubmissionId: string;
   workOrderId: string;
   workOrderNumber: string;
-  customerId: string;
-  customerCode: string;
-  customerName: string;
+  customerId: string | null;
+  customerCode: string | null;
+  customerName: string | null;
   workOrderPartId: string;
   partNumber: string;
   partDescription: string;

@@ -4,6 +4,7 @@ import { BadRequestError } from '../../shared/errors/index.js';
 import { uuidSchema } from '../../shared/schemas/index.js';
 import { getRequiredTenantContext } from '../context/request-context.js';
 import { systemPrisma } from './prisma-client.js';
+import { isTransientTransactionConflictError } from './prisma-errors.js';
 
 export type TenantTransactionCallback<T> = (tx: Prisma.TransactionClient) => Promise<T>;
 
@@ -11,6 +12,8 @@ export interface TenantTransactionOptions {
   maxWait?: number;
   timeout?: number;
   isolationLevel?: Prisma.TransactionIsolationLevel;
+  retryOnTransientConflict?: boolean;
+  maxTransientRetries?: number;
 }
 
 /**
@@ -49,22 +52,41 @@ export async function executeTenantTransaction<T>(
     ...(options?.isolationLevel !== undefined ? { isolationLevel: options.isolationLevel } : {}),
   };
 
-  try {
-    return await systemPrisma.$transaction<T>(async (tx: Prisma.TransactionClient) => {
-      // Parameterized call ensures is_local = true and prevents SQL injection
-      await tx.$executeRaw`SELECT set_config('app.current_company_id', ${validCompanyId}, true)`;
+  const maxRetries = options?.retryOnTransientConflict ? (options.maxTransientRetries ?? 3) : 0;
 
-      return await callback(tx);
-    }, txOptions);
-  } catch (error) {
-    logger.error(
-      {
-        companyId: validCompanyId,
-        error: error instanceof Error ? error.message : error,
-      },
-      'Tenant transaction aborted and rolled back',
-    );
-    throw error;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await systemPrisma.$transaction<T>(async (tx: Prisma.TransactionClient) => {
+        // Parameterized call ensures is_local = true and prevents SQL injection
+        await tx.$executeRaw`SELECT set_config('app.current_company_id', ${validCompanyId}, true)`;
+
+        return await callback(tx);
+      }, txOptions);
+    } catch (error) {
+      if (attempt < maxRetries && isTransientTransactionConflictError(error)) {
+        const delayMs = 15 * (attempt + 1);
+        logger.warn(
+          {
+            companyId: validCompanyId,
+            attempt: attempt + 1,
+            maxRetries,
+            error: error instanceof Error ? error.message : error,
+          },
+          'Transient PostgreSQL lock/serialization conflict detected; retrying transaction',
+        );
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        continue;
+      }
+
+      logger.error(
+        {
+          companyId: validCompanyId,
+          error: error instanceof Error ? error.message : error,
+        },
+        'Tenant transaction aborted and rolled back',
+      );
+      throw error;
+    }
   }
 }
 

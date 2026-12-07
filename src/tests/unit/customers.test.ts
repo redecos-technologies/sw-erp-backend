@@ -154,14 +154,17 @@ describe('Customer Module — Schemas, RBAC & Service Logic', () => {
   });
 
   describe('RBAC matrix & service behavior', () => {
-    it('enforces read access for roles 1, 2, 3, 6 and denies roles 4, 5', async () => {
+    it('enforces read access for roles 1, 2, 6 and denies roles 3, 4, 5', async () => {
       const readAllowed: UserRoleId[] = [
         USER_ROLES.OWNER,
         USER_ROLES.ADMIN,
-        USER_ROLES.PROGRAMMER_PLANNER,
         USER_ROLES.DISPATCH_BILLING,
       ];
-      const readDenied: UserRoleId[] = [USER_ROLES.SHOP_FLOOR_IC, USER_ROLES.QC];
+      const readDenied: UserRoleId[] = [
+        USER_ROLES.PROGRAMMER_PLANNER,
+        USER_ROLES.SHOP_FLOOR_IC,
+        USER_ROLES.QC,
+      ];
 
       hoistedMocks.withTenantTransaction.mockImplementation(
         async (cb: (tx: Prisma.TransactionClient) => Promise<unknown>) => {

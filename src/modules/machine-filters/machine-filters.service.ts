@@ -42,7 +42,11 @@ const READ_ALLOWED_ROLES: readonly UserRoleId[] = [
   USER_ROLES.PROGRAMMER_PLANNER,
 ];
 
-const WRITE_ALLOWED_ROLES: readonly UserRoleId[] = [USER_ROLES.OWNER, USER_ROLES.ADMIN];
+const WRITE_ALLOWED_ROLES: readonly UserRoleId[] = [
+  USER_ROLES.OWNER,
+  USER_ROLES.ADMIN,
+  USER_ROLES.PROGRAMMER_PLANNER,
+];
 
 function assertFilterReadRole(roleId: UserRoleId): void {
   if (!READ_ALLOWED_ROLES.includes(roleId)) {
@@ -52,7 +56,9 @@ function assertFilterReadRole(roleId: UserRoleId): void {
 
 function assertFilterWriteRole(roleId: UserRoleId): void {
   if (!WRITE_ALLOWED_ROLES.includes(roleId)) {
-    throw new ForbiddenError('Only Owner or Admin can save, edit, or delete machine filter sets.');
+    throw new ForbiddenError(
+      'Only Owner, Admin, or Programmer / Planner can save, edit, or delete machine filter sets.',
+    );
   }
 }
 

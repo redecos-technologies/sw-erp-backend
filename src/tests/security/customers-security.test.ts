@@ -344,8 +344,8 @@ describe('Stage 2A Customer Management — Live PostgreSQL & Security Suite', ()
       ).toBe(403);
     }
 
-    // Owner, Admin, Planner, Dispatch can read; Shop Floor & QC are denied
-    for (const token of [companyA.ownerToken, adminToken, plannerToken, dispatchToken]) {
+    // Owner, Admin, Dispatch can read; Planner, Shop Floor & QC are denied
+    for (const token of [companyA.ownerToken, adminToken, dispatchToken]) {
       expect(
         (
           await request(app)
@@ -362,7 +362,7 @@ describe('Stage 2A Customer Management — Live PostgreSQL & Security Suite', ()
       ).toBe(200);
     }
 
-    for (const token of [shopToken, qcToken]) {
+    for (const token of [plannerToken, shopToken, qcToken]) {
       expect(
         (
           await request(app)

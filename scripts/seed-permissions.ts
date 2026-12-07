@@ -111,6 +111,30 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     roles: [USER_ROLES.PROGRAMMER_PLANNER],
   },
   {
+    key: 'production_plan:read',
+    description: 'View production plans, revisions, operations, and planning queue',
+    module: 'production_plans',
+    roles: [
+      USER_ROLES.OWNER,
+      USER_ROLES.ADMIN,
+      USER_ROLES.PROGRAMMER_PLANNER,
+      USER_ROLES.SHOP_FLOOR_IC,
+      USER_ROLES.QC,
+    ],
+  },
+  {
+    key: 'production_batch:read',
+    description: 'View production batches linked to released production plans',
+    module: 'production_batches',
+    roles: ALL_ROLES,
+  },
+  {
+    key: 'production_batch:create',
+    description: 'Create partial-quantity production batches from released production plans',
+    module: 'production_batches',
+    roles: [USER_ROLES.PROGRAMMER_PLANNER, USER_ROLES.SHOP_FLOOR_IC],
+  },
+  {
     key: 'shop_floor:execute',
     description: 'Log shop-floor job execution, machine setup, and runtimes',
     module: 'shop_floor',
@@ -140,12 +164,7 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     key: 'customer:read',
     description: 'View and search company customers',
     module: 'customers',
-    roles: [
-      USER_ROLES.OWNER,
-      USER_ROLES.ADMIN,
-      USER_ROLES.PROGRAMMER_PLANNER,
-      USER_ROLES.DISPATCH_BILLING,
-    ],
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.DISPATCH_BILLING],
   },
   {
     key: 'customer:create',
@@ -243,7 +262,7 @@ const PERMISSION_SEEDS: readonly PermissionSeed[] = [
     key: 'machine_filter_set:manage',
     description: 'Create, edit, duplicate, and delete saved dynamic machine filter sets',
     module: 'machines',
-    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN],
+    roles: [USER_ROLES.OWNER, USER_ROLES.ADMIN, USER_ROLES.PROGRAMMER_PLANNER],
   },
 
   // Physical Tool Master, Life, Condition/Status & Resharpening

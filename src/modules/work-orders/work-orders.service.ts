@@ -45,6 +45,7 @@ import {
   type ListWorkOrderPartsResult,
   type ListWorkOrdersResult,
   type WorkOrderDetailDto,
+  type WorkOrderListItemDto,
   type WorkOrderPartDto,
   type WorkOrderSummaryDto,
   type WorkOrderUnitOfMeasure,
@@ -60,6 +61,35 @@ const READ_ALLOWED_ROLES: readonly UserRoleId[] = [
 ];
 
 const WRITE_ALLOWED_ROLES: readonly UserRoleId[] = [USER_ROLES.OWNER, USER_ROLES.ADMIN];
+
+const CUSTOMER_VISIBLE_WORK_ORDER_ROLES: readonly UserRoleId[] = [
+  USER_ROLES.OWNER,
+  USER_ROLES.ADMIN,
+  USER_ROLES.DISPATCH_BILLING,
+];
+
+export function canViewCustomerOnWorkOrder(roleId: UserRoleId): boolean {
+  return CUSTOMER_VISIBLE_WORK_ORDER_ROLES.includes(roleId);
+}
+
+function redactWorkOrderListItem(item: WorkOrderListItemDto): WorkOrderListItemDto {
+  return {
+    ...item,
+    customerId: null,
+    customer: null,
+    customerPoNumber: null,
+  };
+}
+
+function redactWorkOrderDetail(detail: WorkOrderDetailDto): WorkOrderDetailDto {
+  return {
+    ...detail,
+    customerId: null,
+    customer: null,
+    customerPoNumber: null,
+    customerPoDate: null,
+  };
+}
 
 function assertWorkOrderReadRole(roleId: UserRoleId): void {
   if (!READ_ALLOWED_ROLES.includes(roleId)) {
@@ -222,14 +252,19 @@ export async function listWorkOrders(query: ListWorkOrdersQuery): Promise<ListWo
   const actor = getRequiredTenantContext();
   assertWorkOrderReadRole(actor.roleId);
 
+  const includeCustomerData = canViewCustomerOnWorkOrder(actor.roleId);
+  if (!includeCustomerData && query.customerId !== undefined) {
+    throw new ForbiddenError('Your role does not have permission to filter work orders by customer.');
+  }
+
   const { items, totalItems } = await withTenantTransaction((tx) =>
-    listWorkOrdersInTx(tx, actor.companyId, query),
+    listWorkOrdersInTx(tx, actor.companyId, query, { includeCustomerData }),
   );
 
   const totalPages = totalItems === 0 ? 0 : Math.ceil(totalItems / query.limit);
 
   return {
-    items,
+    items: includeCustomerData ? items : items.map(redactWorkOrderListItem),
     pagination: {
       page: query.page,
       limit: query.limit,
@@ -250,12 +285,14 @@ export async function getWorkOrderById(workOrderId: string): Promise<WorkOrderDe
   const actor = getRequiredTenantContext();
   assertWorkOrderReadRole(actor.roleId);
 
+  const includeCustomerData = canViewCustomerOnWorkOrder(actor.roleId);
+
   return withTenantTransaction(async (tx) => {
     const workOrder = await findWorkOrderByIdInTx(tx, actor.companyId, workOrderId);
     if (!workOrder) {
       throw new NotFoundError('Work order not found.');
     }
-    return workOrder;
+    return includeCustomerData ? workOrder : redactWorkOrderDetail(workOrder);
   });
 }
 
@@ -458,29 +495,177 @@ export async function cancelWorkOrder(
   const actor = getRequiredTenantContext();
   assertWorkOrderWriteRole(actor.roleId);
 
-  const cancelled = await withTenantTransaction(async (tx) => {
-    const locked = await lockWorkOrderForUpdateInTx(tx, actor.companyId, workOrderId);
-    if (!locked) {
-      throw new NotFoundError('Work order not found.');
-    }
+  const cancelled = await withTenantTransaction(
+    async (tx) => {
+      // Canonical lock order: work_orders -> work_order_parts -> production_plans -> revisions -> batches
+      const locked = await lockWorkOrderForUpdateInTx(tx, actor.companyId, workOrderId);
+      if (!locked) {
+        throw new NotFoundError('Work order not found.');
+      }
 
-    if (locked.status === WORK_ORDER_STATUS.CANCELLED) {
-      throw new ConflictError('Work order is already CANCELLED.');
-    }
+      if (locked.status === WORK_ORDER_STATUS.CANCELLED) {
+        throw new ConflictError('Work order is already CANCELLED.');
+      }
 
-    const now = new Date();
-    const saved = await updateWorkOrderByIdInTx(tx, actor.companyId, workOrderId, {
-      status: WORK_ORDER_STATUS.CANCELLED,
-      cancelledById: actor.userId,
-      cancelledAt: now,
-      cancellationReason: input.cancellationReason,
-      updatedById: actor.userId,
-    });
-    if (!saved) {
-      throw new NotFoundError('Work order not found.');
-    }
-    return saved;
-  });
+      const now = new Date();
+
+      const lockedParts = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT p.id
+        FROM public.work_order_parts p
+        WHERE p.company_id = ${actor.companyId}::uuid
+          AND p.work_order_id = ${workOrderId}::uuid
+        ORDER BY p.id ASC
+        FOR UPDATE OF p
+      `;
+
+      if (lockedParts.length > 0) {
+        const partIds = lockedParts.map((p) => p.id);
+        const downstreamPlans = await tx.$queryRaw<
+          Array<{ id: string; plan_number: string; status: string; current_revision_id: string | null }>
+        >`
+          SELECT pl.id, pl.plan_number, pl.status, pl.current_revision_id
+          FROM public.production_plans pl
+          WHERE pl.company_id = ${actor.companyId}::uuid
+            AND pl.work_order_part_id = ANY(${partIds}::uuid[])
+            AND pl.status <> 'CANCELLED'
+          ORDER BY pl.id ASC
+          FOR UPDATE OF pl
+        `;
+
+        if (downstreamPlans.length > 0) {
+          const planIds = downstreamPlans.map((p) => p.id);
+
+          const draftRevs = await tx.$queryRaw<Array<{ id: string }>>`
+            SELECT r.id
+            FROM public.production_plan_revisions r
+            WHERE r.company_id = ${actor.companyId}::uuid
+              AND r.production_plan_id = ANY(${planIds}::uuid[])
+              AND r.status = 'DRAFT'
+            ORDER BY r.id ASC
+            FOR UPDATE OF r
+          `;
+
+          const lockedBatches = await tx.$queryRaw<
+            Array<{ id: string; batch_number: string; status: string }>
+          >`
+            SELECT b.id, b.batch_number, b.status
+            FROM public.production_batches b
+            WHERE b.company_id = ${actor.companyId}::uuid
+              AND b.production_plan_id = ANY(${planIds}::uuid[])
+            ORDER BY b.id ASC
+            FOR UPDATE OF b
+          `;
+
+          const blocker = lockedBatches.find((b) =>
+            b.status === 'RELEASED_TO_FLOOR' ||
+            b.status === 'IN_PROGRESS' ||
+            b.status === 'COMPLETED',
+          );
+          if (blocker) {
+            throw new ConflictError(
+              `Cannot cancel work order while downstream batch ${blocker.batch_number} is ${blocker.status}.`,
+            );
+          }
+
+          const plannedBatchIds = lockedBatches
+            .filter((b) => b.status === 'PLANNED')
+            .map((b) => b.id);
+
+          if (plannedBatchIds.length > 0) {
+            await tx.productionBatch.updateMany({
+              where: {
+                companyId: actor.companyId,
+                id: { in: plannedBatchIds },
+                status: 'PLANNED',
+              },
+              data: {
+                status: 'CANCELLED',
+                updatedById: actor.userId,
+              },
+            });
+          }
+
+          // Preserve historical RELEASED and SUPERSEDED revisions & their operations;
+          // only DRAFT revisions (and their operations) transition to CANCELLED.
+          if (draftRevs.length > 0) {
+            const draftRevIds = draftRevs.map((r) => r.id);
+            await tx.productionOperation.updateMany({
+              where: {
+                companyId: actor.companyId,
+                planRevisionId: { in: draftRevIds },
+                archivedAt: null,
+              },
+              data: {
+                status: 'CANCELLED',
+                updatedById: actor.userId,
+              },
+            });
+
+            await tx.productionPlanRevision.updateMany({
+              where: {
+                companyId: actor.companyId,
+                id: { in: draftRevIds },
+              },
+              data: {
+                status: 'CANCELLED',
+                cancelledById: actor.userId,
+                cancelledAt: now,
+                cancellationReason: `Parent work order cancelled: ${input.cancellationReason}`,
+                updatedById: actor.userId,
+              },
+            });
+          }
+
+          await tx.productionPlan.updateMany({
+            where: {
+              companyId: actor.companyId,
+              id: { in: planIds },
+            },
+            data: {
+              status: 'CANCELLED',
+              activeReleasedRevisionId: null,
+              updatedById: actor.userId,
+            },
+          });
+
+          for (const plan of downstreamPlans) {
+            await tx.productionPlanAuditEvent.create({
+              data: {
+                companyId: actor.companyId,
+                productionPlanId: plan.id,
+                planRevisionId: plan.current_revision_id,
+                eventType: 'PLAN_CANCELLED',
+                previousStatus: plan.status,
+                newStatus: 'CANCELLED',
+                actorUserId: actor.userId,
+                remarks: `Cancelled via parent work order ${locked.work_order_number}: ${input.cancellationReason}`,
+                metadata: {
+                  workOrderId,
+                  workOrderNumber: locked.work_order_number,
+                  cancellationReason: input.cancellationReason,
+                  cancelledById: actor.userId,
+                  cancelledAt: now.toISOString(),
+                },
+              },
+            });
+          }
+        }
+      }
+
+      const saved = await updateWorkOrderByIdInTx(tx, actor.companyId, workOrderId, {
+        status: WORK_ORDER_STATUS.CANCELLED,
+        cancelledById: actor.userId,
+        cancelledAt: now,
+        cancellationReason: input.cancellationReason,
+        updatedById: actor.userId,
+      });
+      if (!saved) {
+        throw new NotFoundError('Work order not found.');
+      }
+      return saved;
+    },
+    { retryOnTransientConflict: true },
+  );
 
   logger.info(
     {

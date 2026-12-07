@@ -47,6 +47,13 @@ model Company {
   qcPieces                QcPiece[]
   qcPieceInspections      QcPieceInspection[]
   companySequences        CompanySequence[]
+  productionPlans                    ProductionPlan[]
+  productionPlanRevisions            ProductionPlanRevision[]
+  productionOperations               ProductionOperation[]
+  productionOperationToolRequirements ProductionOperationToolRequirement[]
+  productionOperationAttachments     ProductionOperationAttachment[]
+  productionBatches                  ProductionBatch[]
+  productionPlanAuditEvents          ProductionPlanAuditEvent[]
 
   @@map("companies")
 }
@@ -117,6 +124,20 @@ model User {
   updatedQcSubmissions    QcSubmission[]           @relation("QcSubmissionUpdatedBy")
   inspectedQcPieces       QcPiece[]                @relation("QcPieceLastInspector")
   qcPieceInspections      QcPieceInspection[]      @relation("QcPieceInspectionInspector")
+  createdProductionPlans             ProductionPlan[]                     @relation("ProductionPlanCreatedBy")
+  updatedProductionPlans             ProductionPlan[]                     @relation("ProductionPlanUpdatedBy")
+  createdPlanRevisions               ProductionPlanRevision[]             @relation("PlanRevisionCreatedBy")
+  updatedPlanRevisions               ProductionPlanRevision[]             @relation("PlanRevisionUpdatedBy")
+  releasedPlanRevisions              ProductionPlanRevision[]             @relation("PlanRevisionReleasedBy")
+  cancelledPlanRevisions             ProductionPlanRevision[]             @relation("PlanRevisionCancelledBy")
+  createdProductionOperations        ProductionOperation[]                @relation("ProductionOperationCreatedBy")
+  updatedProductionOperations        ProductionOperation[]                @relation("ProductionOperationUpdatedBy")
+  createdOperationToolRequirements   ProductionOperationToolRequirement[] @relation("OpToolReqCreatedBy")
+  updatedOperationToolRequirements   ProductionOperationToolRequirement[] @relation("OpToolReqUpdatedBy")
+  uploadedOperationAttachments       ProductionOperationAttachment[]      @relation("OpAttachmentUploadedBy")
+  createdProductionBatches           ProductionBatch[]                    @relation("ProductionBatchCreatedBy")
+  updatedProductionBatches           ProductionBatch[]                    @relation("ProductionBatchUpdatedBy")
+  productionPlanAuditEvents          ProductionPlanAuditEvent[]           @relation("PlanAuditActor")
 
   @@index([companyId])
   @@map("users")
@@ -498,6 +519,7 @@ model Machine {
   updatedBy          User?                  @relation("MachineUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
   statusHistory      MachineStatusHistory[]
   maintenanceRecords MachineMaintenance[]
+  assignedOperations ProductionOperation[]
 
   @@unique([companyId, id], map: "uq_machines_company_id_id")
   @@unique([companyId, machineCode], map: "uq_machines_company_code")
@@ -696,6 +718,7 @@ model Tool {
   updatedByUser User?            @relation("ToolUpdatedBy", fields: [updatedBy], references: [id], onDelete: SetNull)
   allocations   ToolAllocation[]
   history       ToolHistory[]
+  preferredByOperationRequirements ProductionOperationToolRequirement[] @relation("OpToolReqPreferredTool")
 
   @@unique([companyId, id], map: "uq_tools_company_id_id")
   @@unique([companyId, toolCode], map: "uq_tools_company_code")
@@ -713,31 +736,37 @@ model Tool {
 // ─────────────────────────────────────────────────────────────
 
 model ToolAllocation {
-  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  companyId             String    @map("company_id") @db.Uuid
-  toolId                String    @map("tool_id") @db.Uuid
-  productionOperationId String?   @map("production_operation_id") @db.Uuid
-  allocatedByEmployeeId String?   @map("allocated_by_employee_id") @db.Uuid
-  allocatedToEmployeeId String?   @map("allocated_to_employee_id") @db.Uuid
-  allocatedAt           DateTime  @default(now()) @map("allocated_at") @db.Timestamptz()
-  allocationStatus      String    @default("ALLOCATED") @map("allocation_status")
-  actualStartTime       DateTime? @map("actual_start_time") @db.Timestamptz()
-  actualEndTime         DateTime? @map("actual_end_time") @db.Timestamptz()
-  remarks               String?
-  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  id                         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                  String    @map("company_id") @db.Uuid
+  toolId                     String    @map("tool_id") @db.Uuid
+  productionOperationId      String?   @map("production_operation_id") @db.Uuid
+  operationToolRequirementId String?   @map("operation_tool_requirement_id") @db.Uuid
+  isSubstitute               Boolean   @default(false) @map("is_substitute")
+  substitutionReason         String?   @map("substitution_reason")
+  allocatedByEmployeeId      String?   @map("allocated_by_employee_id") @db.Uuid
+  allocatedToEmployeeId      String?   @map("allocated_to_employee_id") @db.Uuid
+  allocatedAt                DateTime  @default(now()) @map("allocated_at") @db.Timestamptz()
+  allocationStatus           String    @default("ALLOCATED") @map("allocation_status")
+  actualStartTime            DateTime? @map("actual_start_time") @db.Timestamptz()
+  actualEndTime              DateTime? @map("actual_end_time") @db.Timestamptz()
+  remarks                    String?
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
 
-  company     Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  tool        Tool          @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_tool_fkey")
-  allocatedBy User?         @relation("ToolAllocatedBy", fields: [allocatedByEmployeeId], references: [id], onDelete: SetNull)
-  allocatedTo User?         @relation("ToolAllocatedTo", fields: [allocatedToEmployeeId], references: [id], onDelete: SetNull)
-  history     ToolHistory[]
+  company                  Company                             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  tool                     Tool                                @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_tool_fkey")
+  productionOperation      ProductionOperation?                @relation(fields: [companyId, productionOperationId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_operation_fkey")
+  operationToolRequirement ProductionOperationToolRequirement? @relation(fields: [companyId, operationToolRequirementId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_tool_req_fkey")
+  allocatedBy              User?                               @relation("ToolAllocatedBy", fields: [allocatedByEmployeeId], references: [id], onDelete: SetNull)
+  allocatedTo              User?                               @relation("ToolAllocatedTo", fields: [allocatedToEmployeeId], references: [id], onDelete: SetNull)
+  history                  ToolHistory[]
 
   @@unique([companyId, id], map: "uq_tool_allocations_company_id_id")
   @@index([companyId])
   @@index([companyId, toolId])
   @@index([companyId, allocationStatus])
   @@index([companyId, productionOperationId])
+  @@index([companyId, operationToolRequirementId])
   @@map("tool_allocations")
 }
 
@@ -861,6 +890,8 @@ model WorkOrderPart {
   qcSubmissions      QcSubmission[]
   qcPieces           QcPiece[]
   qcPieceInspections QcPieceInspection[]
+  productionPlan     ProductionPlan?
+  productionBatches  ProductionBatch[]
 
   @@unique([companyId, id], map: "uq_work_order_parts_company_id_id")
   @@index([companyId])
@@ -1018,6 +1049,7 @@ model QcSubmission {
   companyId         String   @map("company_id") @db.Uuid
   workOrderId       String   @map("work_order_id") @db.Uuid
   workOrderPartId   String   @map("work_order_part_id") @db.Uuid
+  productionBatchId String?  @map("production_batch_id") @db.Uuid
   submittedQuantity Int      @map("submitted_quantity")
   submissionDate    DateTime @default(dbgenerated("CURRENT_DATE")) @map("submission_date") @db.Date
   notes             String?
@@ -1026,18 +1058,20 @@ model QcSubmission {
   createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
   updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
 
-  company       Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  workOrder     WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_work_order_fkey")
-  workOrderPart WorkOrderPart       @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_part_fkey")
-  createdBy     User?               @relation("QcSubmissionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy     User?               @relation("QcSubmissionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
-  pieces        QcPiece[]
-  inspections   QcPieceInspection[]
+  company         Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workOrder       WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_work_order_fkey")
+  workOrderPart   WorkOrderPart       @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_part_fkey")
+  productionBatch ProductionBatch?    @relation(fields: [companyId, productionBatchId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_batch_fkey")
+  createdBy       User?               @relation("QcSubmissionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy       User?               @relation("QcSubmissionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  pieces          QcPiece[]
+  inspections     QcPieceInspection[]
 
   @@unique([companyId, id], map: "uq_qc_submissions_company_id_id")
   @@index([companyId])
   @@index([companyId, workOrderId])
   @@index([companyId, workOrderPartId])
+  @@index([companyId, productionBatchId])
   @@index([companyId, submissionDate])
   @@map("qc_submissions")
 }
@@ -1113,4 +1147,302 @@ model QcPieceInspection {
   @@index([companyId, qcSubmissionId, inspectedAt], map: "qc_piece_inspections_company_id_qc_submission_id_inspected_at_i")
   @@index([companyId, qcPieceId, cycleNumber])
   @@map("qc_piece_inspections")
+}
+
+// ─────────────────────────────────────────────────────────────
+// Stage 3B — Programmer / Planner Module (Production Planning & Batches)
+// ─────────────────────────────────────────────────────────────
+
+// ─────────────────────────────────────────────────────────────
+// production_plans — 1:1 header per Work Order Part (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionPlan {
+  id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                String   @map("company_id") @db.Uuid
+  planNumber               String   @map("plan_number")
+  workOrderPartId          String   @map("work_order_part_id") @db.Uuid
+  currentRevisionId        String?  @map("current_revision_id") @db.Uuid
+  activeReleasedRevisionId String?  @map("active_released_revision_id") @db.Uuid
+  status                   String   @default("DRAFT")
+  createdById              String?  @map("created_by_id") @db.Uuid
+  updatedById              String?  @map("updated_by_id") @db.Uuid
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company                Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workOrderPart          WorkOrderPart              @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "production_plans_company_part_fkey")
+  currentRevision        ProductionPlanRevision?    @relation("PlanCurrentRevision", fields: [companyId, currentRevisionId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction, map: "production_plans_company_current_rev_fkey")
+  activeReleasedRevision ProductionPlanRevision?    @relation("PlanActiveReleasedRevision", fields: [companyId, activeReleasedRevisionId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction, map: "production_plans_company_active_rel_rev_fkey")
+  createdBy              User?                      @relation("ProductionPlanCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy              User?                      @relation("ProductionPlanUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  revisions              ProductionPlanRevision[]   @relation("PlanRevisions")
+  batches                ProductionBatch[]
+  auditEvents            ProductionPlanAuditEvent[]
+
+  @@unique([companyId, id], map: "uq_production_plans_company_id_id")
+  @@unique([companyId, planNumber], map: "uq_production_plans_company_number")
+  @@unique([companyId, workOrderPartId], map: "uq_production_plans_company_part")
+  @@index([companyId])
+  @@index([companyId, status])
+  @@index([companyId, currentRevisionId])
+  @@index([companyId, activeReleasedRevisionId])
+  @@map("production_plans")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_plan_revisions — immutable-once-released revisions (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionPlanRevision {
+  id                     String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId              String    @map("company_id") @db.Uuid
+  productionPlanId       String    @map("production_plan_id") @db.Uuid
+  revisionNumber         Int       @map("revision_number")
+  status                 String    @default("DRAFT")
+  plannedQuantity        Decimal   @map("planned_quantity") @db.Decimal(12, 3)
+  quantityIncreaseReason String?   @map("quantity_increase_reason")
+  stockForm              String?   @map("stock_form")
+  stockLengthMm          Decimal?  @map("stock_length_mm") @db.Decimal(10, 2)
+  stockWidthMm           Decimal?  @map("stock_width_mm") @db.Decimal(10, 2)
+  stockHeightMm          Decimal?  @map("stock_height_mm") @db.Decimal(10, 2)
+  stockWeightKg          Decimal?  @map("stock_weight_kg") @db.Decimal(10, 3)
+  stockNotes             String?   @map("stock_notes")
+  supersedesRevisionId   String?   @map("supersedes_revision_id") @db.Uuid
+  changeReason           String?   @map("change_reason")
+  notes                  String?
+  releasedById           String?   @map("released_by_id") @db.Uuid
+  releasedAt             DateTime? @map("released_at") @db.Timestamptz()
+  cancelledById          String?   @map("cancelled_by_id") @db.Uuid
+  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancellationReason     String?   @map("cancellation_reason")
+  createdById            String?   @map("created_by_id") @db.Uuid
+  updatedById            String?   @map("updated_by_id") @db.Uuid
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company                 Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  productionPlan          ProductionPlan             @relation("PlanRevisions", fields: [companyId, productionPlanId], references: [companyId, id], onDelete: Restrict, map: "production_plan_revisions_company_plan_fkey")
+  supersedesRevision      ProductionPlanRevision?    @relation("PlanRevisionSupersession", fields: [companyId, supersedesRevisionId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction, map: "production_plan_revisions_company_supersedes_fkey")
+  supersededByRevisions   ProductionPlanRevision[]   @relation("PlanRevisionSupersession")
+  currentForPlans         ProductionPlan[]           @relation("PlanCurrentRevision")
+  activeReleasedForPlans  ProductionPlan[]           @relation("PlanActiveReleasedRevision")
+  releasedBy              User?                      @relation("PlanRevisionReleasedBy", fields: [releasedById], references: [id], onDelete: SetNull)
+  cancelledBy             User?                      @relation("PlanRevisionCancelledBy", fields: [cancelledById], references: [id], onDelete: SetNull)
+  createdBy               User?                      @relation("PlanRevisionCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy               User?                      @relation("PlanRevisionUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  operations              ProductionOperation[]
+  batches                 ProductionBatch[]
+  auditEvents             ProductionPlanAuditEvent[]
+
+  @@unique([companyId, id], map: "uq_plan_revisions_company_id_id")
+  @@unique([companyId, productionPlanId, revisionNumber], map: "uq_plan_revisions_plan_rev")
+  @@index([companyId])
+  @@index([companyId, productionPlanId, status], map: "plan_revisions_company_plan_status_idx")
+  @@map("production_plan_revisions")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_operations — ordered routing steps per plan revision (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionOperation {
+  id                            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId                     String    @map("company_id") @db.Uuid
+  planRevisionId                String    @map("plan_revision_id") @db.Uuid
+  sequenceOrder                 Int       @map("sequence_order")
+  operationNumber               String    @map("operation_number")
+  operationName                 String    @map("operation_name")
+  operationCategory             String    @default("CNC_MACHINING") @map("operation_category")
+  description                   String?
+  technicalInstructions         String?   @map("technical_instructions")
+  assignedMachineId             String?   @map("assigned_machine_id") @db.Uuid
+  maintenanceWarningAcknowledged Boolean  @default(false) @map("maintenance_warning_acknowledged")
+  maintenanceAckNotes           String?   @map("maintenance_ack_notes")
+  workpieceLengthMm             Decimal?  @map("workpiece_length_mm") @db.Decimal(10, 2)
+  workpieceWidthMm              Decimal?  @map("workpiece_width_mm") @db.Decimal(10, 2)
+  workpieceHeightMm             Decimal?  @map("workpiece_height_mm") @db.Decimal(10, 2)
+  workpieceWeightKg             Decimal?  @map("workpiece_weight_kg") @db.Decimal(10, 3)
+  estimatedSetupMinutes         Decimal   @default(0) @map("estimated_setup_minutes") @db.Decimal(10, 2)
+  estimatedCycleMinutesPerPiece Decimal   @map("estimated_cycle_minutes_per_piece") @db.Decimal(10, 2)
+  cncProgramNumber              String?   @map("cnc_program_number")
+  cncProgramRevision            String?   @map("cnc_program_revision")
+  cncProgramReference           String?   @map("cnc_program_reference")
+  status                        String    @default("DRAFT")
+  archivedAt                    DateTime? @map("archived_at") @db.Timestamptz()
+  createdById                   String?   @map("created_by_id") @db.Uuid
+  updatedById                   String?   @map("updated_by_id") @db.Uuid
+  createdAt                     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                     DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company          Company                              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  planRevision     ProductionPlanRevision               @relation(fields: [companyId, planRevisionId], references: [companyId, id], onDelete: Restrict, map: "production_operations_company_revision_fkey")
+  assignedMachine  Machine?                             @relation(fields: [companyId, assignedMachineId], references: [companyId, id], onDelete: Restrict, map: "production_operations_company_machine_fkey")
+  createdBy        User?                                @relation("ProductionOperationCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy        User?                                @relation("ProductionOperationUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  toolRequirements ProductionOperationToolRequirement[]
+  attachments      ProductionOperationAttachment[]
+  toolAllocations  ToolAllocation[]
+
+  @@unique([companyId, id], map: "uq_production_operations_company_id_id")
+  @@index([companyId])
+  @@index([companyId, planRevisionId, sequenceOrder], map: "prod_ops_company_rev_seq_idx")
+  @@index([companyId, assignedMachineId])
+  @@index([companyId, status])
+  @@map("production_operations")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_operation_tool_requirements — planning-level tool specs (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionOperationToolRequirement {
+  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId               String    @map("company_id") @db.Uuid
+  productionOperationId   String    @map("production_operation_id") @db.Uuid
+  sequenceOrder           Int       @map("sequence_order")
+  pocketNumber            String?   @map("pocket_number")
+  isRequired              Boolean   @default(true) @map("is_required")
+  toolSubType             String    @map("tool_sub_type")
+  d1Mm                    Decimal?  @map("d1_mm") @db.Decimal(10, 3)
+  rMm                     Decimal?  @map("r_mm") @db.Decimal(10, 3)
+  flutes                  Int?
+  minApMaxMm              Decimal?  @map("min_ap_max_mm") @db.Decimal(10, 3)
+  minLReachMm             Decimal?  @map("min_l_reach_mm") @db.Decimal(10, 3)
+  d2ShankMm               Decimal?  @map("d2_shank_mm") @db.Decimal(10, 3)
+  minOalMm                Decimal?  @map("min_oal_mm") @db.Decimal(10, 3)
+  substrate               String?
+  coating                 String?
+  coolant                 String?
+  isoGroups               Json?     @map("iso_groups") @db.JsonB
+  estimatedCuttingMinutes Decimal?  @map("estimated_cutting_minutes") @db.Decimal(10, 2)
+  technicalNotes          String?   @map("technical_notes")
+  preferredToolId         String?   @map("preferred_tool_id") @db.Uuid
+  archivedAt              DateTime? @map("archived_at") @db.Timestamptz()
+  createdById             String?   @map("created_by_id") @db.Uuid
+  updatedById             String?   @map("updated_by_id") @db.Uuid
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  productionOperation ProductionOperation @relation(fields: [companyId, productionOperationId], references: [companyId, id], onDelete: Restrict, map: "op_tool_reqs_company_operation_fkey")
+  preferredTool       Tool?               @relation("OpToolReqPreferredTool", fields: [companyId, preferredToolId], references: [companyId, id], onDelete: Restrict, map: "op_tool_reqs_company_preferred_tool_fkey")
+  createdBy           User?               @relation("OpToolReqCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy           User?               @relation("OpToolReqUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  toolAllocations     ToolAllocation[]
+
+  @@unique([companyId, id], map: "uq_op_tool_reqs_company_id_id")
+  @@index([companyId])
+  @@index([companyId, productionOperationId, sequenceOrder], map: "op_tool_reqs_company_op_seq_idx")
+  @@index([companyId, preferredToolId], map: "op_tool_reqs_company_pref_tool_idx")
+  @@map("production_operation_tool_requirements")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_operation_attachments — provider-agnostic attachment metadata (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionOperationAttachment {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId             String    @map("company_id") @db.Uuid
+  productionOperationId String    @map("production_operation_id") @db.Uuid
+  attachmentType        String    @map("attachment_type")
+  fileName              String    @map("file_name")
+  mimeType              String    @map("mime_type")
+  fileSizeBytes         BigInt    @map("file_size_bytes") @db.BigInt
+  storageProvider       String    @default("S3_COMPATIBLE") @map("storage_provider")
+  storageBucket         String    @map("storage_bucket")
+  storageKey            String    @map("storage_key")
+  checksumSha256        String?   @map("checksum_sha256")
+  uploadStatus          String    @default("PENDING_UPLOAD") @map("upload_status")
+  notes                 String?
+  uploadedById          String?   @map("uploaded_by_id") @db.Uuid
+  archivedAt            DateTime? @map("archived_at") @db.Timestamptz()
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  productionOperation ProductionOperation @relation(fields: [companyId, productionOperationId], references: [companyId, id], onDelete: Restrict, map: "op_attachments_company_operation_fkey")
+  uploadedBy          User?               @relation("OpAttachmentUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@unique([companyId, id], map: "uq_op_attachments_company_id_id")
+  @@unique([companyId, storageKey], map: "uq_op_attachments_company_storage_key")
+  @@index([companyId])
+  @@index([companyId, productionOperationId], map: "op_attachments_company_op_idx")
+  @@index([companyId, attachmentType], map: "op_attachments_company_type_idx")
+  @@map("production_operation_attachments")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_batches — partial-quantity production lots pinned to released revisions (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionBatch {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  batchNumber      String   @map("batch_number")
+  workOrderPartId  String   @map("work_order_part_id") @db.Uuid
+  productionPlanId String   @map("production_plan_id") @db.Uuid
+  planRevisionId   String   @map("plan_revision_id") @db.Uuid
+  parentBatchId    String?  @map("parent_batch_id") @db.Uuid
+  batchQuantity    Decimal  @map("batch_quantity") @db.Decimal(12, 3)
+  goodQuantity     Decimal  @default(0) @map("good_quantity") @db.Decimal(12, 3)
+  rejectedQuantity Decimal  @default(0) @map("rejected_quantity") @db.Decimal(12, 3)
+  reworkQuantity   Decimal  @default(0) @map("rework_quantity") @db.Decimal(12, 3)
+  scrapQuantity    Decimal  @default(0) @map("scrap_quantity") @db.Decimal(12, 3)
+  batchType        String   @default("STANDARD") @map("batch_type")
+  status           String   @default("PLANNED")
+  notes            String?
+  createdById      String?  @map("created_by_id") @db.Uuid
+  updatedById      String?  @map("updated_by_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  company        Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  workOrderPart  WorkOrderPart          @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "production_batches_company_part_fkey")
+  productionPlan ProductionPlan         @relation(fields: [companyId, productionPlanId], references: [companyId, id], onDelete: Restrict, map: "production_batches_company_plan_fkey")
+  planRevision   ProductionPlanRevision @relation(fields: [companyId, planRevisionId], references: [companyId, id], onDelete: Restrict, map: "production_batches_company_revision_fkey")
+  parentBatch    ProductionBatch?       @relation("BatchReworkParent", fields: [companyId, parentBatchId], references: [companyId, id], onDelete: NoAction, onUpdate: NoAction, map: "production_batches_company_parent_batch_fkey")
+  childBatches   ProductionBatch[]      @relation("BatchReworkParent")
+  createdBy      User?                  @relation("ProductionBatchCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy      User?                  @relation("ProductionBatchUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+  qcSubmissions  QcSubmission[]
+
+  @@unique([companyId, id], map: "uq_production_batches_company_id_id")
+  @@unique([companyId, batchNumber], map: "uq_production_batches_company_number")
+  @@index([companyId])
+  @@index([companyId, workOrderPartId])
+  @@index([companyId, productionPlanId])
+  @@index([companyId, planRevisionId])
+  @@index([companyId, status])
+  @@map("production_batches")
+}
+
+// ─────────────────────────────────────────────────────────────
+// production_plan_audit_events — append-only audit log (RLS enabled)
+// ─────────────────────────────────────────────────────────────
+
+model ProductionPlanAuditEvent {
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  companyId        String   @map("company_id") @db.Uuid
+  productionPlanId String   @map("production_plan_id") @db.Uuid
+  planRevisionId   String?  @map("plan_revision_id") @db.Uuid
+  eventType        String   @map("event_type")
+  previousStatus   String?  @map("previous_status")
+  newStatus        String?  @map("new_status")
+  actorUserId      String?  @map("actor_user_id") @db.Uuid
+  remarks          String?
+  metadata         Json?    @db.JsonB
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  company        Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  productionPlan ProductionPlan          @relation(fields: [companyId, productionPlanId], references: [companyId, id], onDelete: Restrict, map: "plan_audit_events_company_plan_fkey")
+  planRevision   ProductionPlanRevision? @relation(fields: [companyId, planRevisionId], references: [companyId, id], onDelete: Restrict, map: "plan_audit_events_company_revision_fkey")
+  actor          User?                   @relation("PlanAuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId])
+  @@index([companyId, productionPlanId, createdAt], map: "plan_audit_events_company_plan_created_idx")
+  @@index([companyId, planRevisionId])
+  @@index([companyId, eventType])
+  @@map("production_plan_audit_events")
 }

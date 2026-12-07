@@ -40,3 +40,36 @@ export function isUniqueConstraintError(error: unknown, expectedTarget?: string)
 
   return error.message.toLowerCase().includes(expectedTarget.toLowerCase());
 }
+
+/**
+ * Detects PostgreSQL deadlock (40P01), serialization failure (40001),
+ * or Prisma transaction write conflict (P2034) across driver errors.
+ */
+export function isTransientTransactionConflictError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2034') {
+      return true;
+    }
+    const meta = error.meta as Record<string, unknown> | undefined;
+    const driverError = meta?.['driverAdapterError'] as Record<string, unknown> | undefined;
+    const cause = driverError?.['cause'] as Record<string, unknown> | undefined;
+    const sqlState = cause?.['code'];
+    if (sqlState === '40P01' || sqlState === '40001') {
+      return true;
+    }
+  }
+
+  if (error && typeof error === 'object') {
+    const code = (error as Record<string, unknown>)['code'];
+    if (code === '40P01' || code === '40001' || code === 'P2034') {
+      return true;
+    }
+  }
+
+  if (error instanceof Error) {
+    const msg = error.message.toLowerCase();
+    return msg.includes('deadlock detected') || msg.includes('could not serialize access');
+  }
+
+  return false;
+}

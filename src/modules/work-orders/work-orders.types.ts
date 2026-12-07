@@ -72,8 +72,8 @@ export interface WorkOrderPartDto {
 export interface WorkOrderListItemDto {
   id: string;
   workOrderNumber: string;
-  customerId: string;
-  customer: WorkOrderCustomerSummaryDto;
+  customerId: string | null;
+  customer: WorkOrderCustomerSummaryDto | null;
   title: string | null;
   customerPoNumber: string | null;
   orderDate: string;
@@ -90,8 +90,8 @@ export interface WorkOrderDetailDto {
   id: string;
   companyId: string;
   workOrderNumber: string;
-  customerId: string;
-  customer: WorkOrderCustomerSummaryDto;
+  customerId: string | null;
+  customer: WorkOrderCustomerSummaryDto | null;
   title: string | null;
   customerPoNumber: string | null;
   customerPoDate: string | null;

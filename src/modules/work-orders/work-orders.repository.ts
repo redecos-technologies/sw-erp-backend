@@ -323,7 +323,9 @@ export async function listWorkOrdersInTx(
   tx: Prisma.TransactionClient,
   companyId: string,
   query: ListWorkOrdersQuery,
+  options?: { includeCustomerData?: boolean },
 ): Promise<{ items: WorkOrderListItemDto[]; totalItems: number }> {
+  const includeCustomerData = options?.includeCustomerData ?? true;
   const partFilter: Prisma.WorkOrderPartWhereInput | undefined =
     query.priority !== undefined || query.dueFrom !== undefined || query.dueTo !== undefined
       ? {
@@ -342,33 +344,39 @@ export async function listWorkOrdersInTx(
         }
       : undefined;
 
+  const searchOr: Prisma.WorkOrderWhereInput[] | undefined = query.search
+    ? [
+        { workOrderNumber: { contains: query.search, mode: 'insensitive' } },
+        { title: { contains: query.search, mode: 'insensitive' } },
+        ...(includeCustomerData
+          ? [
+              { customerPoNumber: { contains: query.search, mode: 'insensitive' as const } },
+              {
+                customer: {
+                  customerName: { contains: query.search, mode: 'insensitive' as const },
+                },
+              },
+            ]
+          : []),
+        {
+          parts: {
+            some: {
+              archivedAt: null,
+              partNumber: { contains: query.search, mode: 'insensitive' },
+            },
+          },
+        },
+      ]
+    : undefined;
+
   const where: Prisma.WorkOrderWhereInput = {
     companyId,
     ...(query.status !== 'ALL' ? { status: query.status } : {}),
-    ...(query.customerId !== undefined ? { customerId: query.customerId } : {}),
-    ...(partFilter !== undefined ? { parts: { some: partFilter } } : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { workOrderNumber: { contains: query.search, mode: 'insensitive' } },
-            { title: { contains: query.search, mode: 'insensitive' } },
-            { customerPoNumber: { contains: query.search, mode: 'insensitive' } },
-            {
-              customer: {
-                customerName: { contains: query.search, mode: 'insensitive' },
-              },
-            },
-            {
-              parts: {
-                some: {
-                  archivedAt: null,
-                  partNumber: { contains: query.search, mode: 'insensitive' },
-                },
-              },
-            },
-          ],
-        }
+    ...(includeCustomerData && query.customerId !== undefined
+      ? { customerId: query.customerId }
       : {}),
+    ...(partFilter !== undefined ? { parts: { some: partFilter } } : {}),
+    ...(searchOr !== undefined ? { OR: searchOr } : {}),
   };
 
   const skip = (query.page - 1) * query.limit;
