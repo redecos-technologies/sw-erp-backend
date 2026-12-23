@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ianaTimeZoneSchema } from '../../shared/utils/datetime.js';
 
 export const updateCompanyBodySchema = z
   .object({
@@ -7,6 +8,7 @@ export const updateCompanyBodySchema = z
     address: z.string().trim().min(1).max(300).nullable().optional(),
     phone: z.string().trim().min(5).max(30).nullable().optional(),
     email: z.string().trim().toLowerCase().email().nullable().optional(),
+    timezone: ianaTimeZoneSchema.optional(),
   })
   .strict()
   .refine((data) => Object.keys(data).length > 0, {

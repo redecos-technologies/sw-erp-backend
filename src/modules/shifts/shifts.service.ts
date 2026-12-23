@@ -3,6 +3,8 @@ import { getRequiredTenantContext } from '../../infrastructure/context/request-c
 import { isUniqueConstraintError } from '../../infrastructure/prisma/prisma-errors.js';
 import { withTenantTransaction } from '../../infrastructure/prisma/tenant-transaction.js';
 import { USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
+import { resolveLocalScheduleOccurrenceToUtc } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import {
   BadRequestError,
   ConflictError,
@@ -734,20 +736,24 @@ export async function getShiftTimelineForDate(
 
   const prevDate = addDaysUtc(query.date, -1);
 
-  const rawRows = await withTenantTransaction((tx) =>
-    tx.shiftSchedule.findMany({
-      where: {
-        companyId: actor.companyId,
-        status: SHIFT_SCHEDULE_STATUS.SCHEDULED,
-        scheduleDate: {
-          gte: toUtcDate(prevDate),
-          lte: toUtcDate(query.date),
+  const { rawRows, companyTimeZone } = await withTenantTransaction(async (tx) => {
+    const [rows, tz] = await Promise.all([
+      tx.shiftSchedule.findMany({
+        where: {
+          companyId: actor.companyId,
+          status: SHIFT_SCHEDULE_STATUS.SCHEDULED,
+          scheduleDate: {
+            gte: toUtcDate(prevDate),
+            lte: toUtcDate(query.date),
+          },
         },
-      },
-      orderBy: [{ scheduleDate: 'asc' }, { startTimeSnapshot: 'asc' }],
-      select: shiftScheduleSelect,
-    }),
-  );
+        orderBy: [{ scheduleDate: 'asc' }, { startTimeSnapshot: 'asc' }],
+        select: shiftScheduleSelect,
+      }),
+      getCompanyTimeZoneInTx(tx, actor.companyId),
+    ]);
+    return { rawRows: rows, companyTimeZone: tz };
+  });
 
   const schedules = rawRows.map(serializeShiftSchedule);
   const activeSegments: ShiftTimelineSegmentDto[] = [];
@@ -772,6 +778,13 @@ export async function getShiftTimelineForDate(
       const endMin = timeToMinutes(s.endTime);
       if (endMin > 0) {
         registerLegend(s);
+        const occ = resolveLocalScheduleOccurrenceToUtc({
+          scheduleDate: s.scheduleDate,
+          startTime: s.startTime,
+          endTime: s.endTime,
+          isOvernight: s.isOvernight,
+          timeZone: companyTimeZone,
+        });
         activeSegments.push({
           id: `${s.id}-carry`,
           shiftDefinitionId: s.shiftDefinitionId,
@@ -787,12 +800,21 @@ export async function getShiftTimelineForDate(
           isUnscheduled: false,
           sourceScheduleDate: s.scheduleDate,
           isOverride: s.isOverride,
+          startAtUtc: occ.startAtUtc.toISOString(),
+          endAtUtc: occ.endAtUtc.toISOString(),
         });
       }
     } else if (s.scheduleDate === query.date) {
       const startMin = timeToMinutes(s.startTime);
       const endMin = s.isOvernight ? 1440 : timeToMinutes(s.endTime);
       registerLegend(s);
+      const occ = resolveLocalScheduleOccurrenceToUtc({
+        scheduleDate: s.scheduleDate,
+        startTime: s.startTime,
+        endTime: s.endTime,
+        isOvernight: s.isOvernight,
+        timeZone: companyTimeZone,
+      });
       activeSegments.push({
         id: s.id,
         shiftDefinitionId: s.shiftDefinitionId,
@@ -808,6 +830,8 @@ export async function getShiftTimelineForDate(
         isUnscheduled: false,
         sourceScheduleDate: s.scheduleDate,
         isOverride: s.isOverride,
+        startAtUtc: occ.startAtUtc.toISOString(),
+        endAtUtc: occ.endAtUtc.toISOString(),
       });
     }
   }
@@ -865,6 +889,7 @@ export async function getShiftTimelineForDate(
 
   return {
     date: query.date,
+    companyTimezone: companyTimeZone,
     hasScheduledShifts: activeSegments.length > 0,
     shifts: schedules.filter((s) => s.scheduleDate === query.date),
     segments: fullTimelineSegments,

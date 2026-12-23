@@ -86,6 +86,8 @@ describe('Stage 1A — Live PostgreSQL Security & Schema Enforcement', () => {
       'chk_users_employee_identifier',
       'chk_users_owner_admin_identifier',
       'chk_users_role_id',
+      'chk_users_time_format',
+      'chk_users_timezone_non_empty',
     ]);
 
     const fnMeta = await systemPrisma.$queryRaw<

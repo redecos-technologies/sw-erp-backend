@@ -19,9 +19,10 @@ model Company {
   address   String?
   phone     String?
   email     String?
+  timezone  String   @default("Asia/Kolkata")
   isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   users              User[]
   devices            UserDevice[]
@@ -76,10 +77,12 @@ model User {
   username     String?
   passwordHash String    @map("password_hash")
   fullName     String    @map("full_name")
+  timezone     String?   @map("timezone")
+  timeFormat   String    @default("24h") @map("time_format")
   isActive     Boolean   @default(true) @map("is_active")
-  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz()
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  lastLoginAt  DateTime? @map("last_login_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   devices            UserDevice[]        @relation("UserDevices")
@@ -166,15 +169,15 @@ model UserDevice {
   status               String    @default("PENDING")
   trustedViaOnboarding Boolean   @default(false) @map("trusted_via_onboarding")
   approvedBy           String?   @map("approved_by") @db.Uuid
-  approvedAt           DateTime? @map("approved_at") @db.Timestamptz()
+  approvedAt           DateTime? @map("approved_at") @db.Timestamptz(3)
   rejectedBy           String?   @map("rejected_by") @db.Uuid
-  rejectedAt           DateTime? @map("rejected_at") @db.Timestamptz()
+  rejectedAt           DateTime? @map("rejected_at") @db.Timestamptz(3)
   revokedBy            String?   @map("revoked_by") @db.Uuid
-  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz()
-  registeredAt         DateTime  @default(now()) @map("registered_at") @db.Timestamptz()
-  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz()
-  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  revokedAt            DateTime? @map("revoked_at") @db.Timestamptz(3)
+  registeredAt         DateTime  @default(now()) @map("registered_at") @db.Timestamptz(3)
+  lastUsedAt           DateTime? @map("last_used_at") @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company  Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   user     User    @relation("UserDevices", fields: [userId], references: [id], onDelete: Cascade)
@@ -200,13 +203,13 @@ model UserSession {
   deviceId       String    @map("device_id") @db.Uuid
   status         String    @default("ACTIVE")
   revokedReason  String?   @map("revoked_reason")
-  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz()
+  revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
   userAgent      String?   @map("user_agent")
   ipAddress      String?   @map("ip_address")
-  lastActivityAt DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz()
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz()
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  lastActivityAt DateTime  @default(now()) @map("last_activity_at") @db.Timestamptz(3)
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company       Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
   user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -231,10 +234,10 @@ model RefreshToken {
   sessionId    String    @map("session_id") @db.Uuid
   tokenHash    String    @unique @map("token_hash")
   replacedById String?   @map("replaced_by_id") @db.Uuid
-  expiresAt    DateTime  @map("expires_at") @db.Timestamptz()
-  usedAt       DateTime? @map("used_at") @db.Timestamptz()
-  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz()
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt       DateTime? @map("used_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   company    Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
   user       User           @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -264,9 +267,9 @@ model WebAuthnChallenge {
   challenge  String    @unique
   type       String
   deviceName String?   @map("device_name")
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz()
-  consumedAt DateTime? @map("consumed_at") @db.Timestamptz()
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
   user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -285,7 +288,7 @@ model Permission {
   key         String   @unique
   description String
   module      String
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   rolePermissions RolePermission[]
 
@@ -321,7 +324,7 @@ model CompanySequence {
   companyId String   @map("company_id") @db.Uuid
   entityKey String   @map("entity_key")
   lastValue BigInt   @default(0) @map("last_value") @db.BigInt
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
@@ -373,11 +376,11 @@ model Customer {
   shippingCountry      String?   @map("shipping_country")
   notes                String?
   status               String    @default("ACTIVE")
-  archivedAt           DateTime? @map("archived_at") @db.Timestamptz()
+  archivedAt           DateTime? @map("archived_at") @db.Timestamptz(3)
   createdById          String?   @map("created_by_id") @db.Uuid
   updatedById          String?   @map("updated_by_id") @db.Uuid
-  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company    Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy  User?       @relation("CustomerCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -508,11 +511,11 @@ model Machine {
   customAttributes     Json                      @default("{}") @map("custom_attributes") @db.JsonB
   // Migration safety / lifecycle metadata
   specIncomplete       Boolean                   @default(false) @map("spec_incomplete")
-  archivedAt           DateTime?                 @map("archived_at") @db.Timestamptz()
+  archivedAt           DateTime?                 @map("archived_at") @db.Timestamptz(3)
   createdById          String?                   @map("created_by_id") @db.Uuid
   updatedById          String?                   @map("updated_by_id") @db.Uuid
-  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt            DateTime                  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt            DateTime                  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime                  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company            Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy          User?                  @relation("MachineCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -577,8 +580,8 @@ model MachineAttributeDefinition {
   displayOrder    Int                      @default(0) @map("display_order")
   createdById     String?                  @map("created_by_id") @db.Uuid
   updatedById     String?                  @map("updated_by_id") @db.Uuid
-  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt       DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy User?   @relation("MachineAttrDefCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -603,8 +606,8 @@ model MachineFilterSet {
   filterConfig Json     @map("filter_config") @db.JsonB
   createdById  String?  @map("created_by_id") @db.Uuid
   updatedById  String?  @map("updated_by_id") @db.Uuid
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy User?   @relation("MachineFilterSetCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -628,7 +631,7 @@ model MachineStatusHistory {
   reason         String?
   notes          String?
   changedById    String?  @map("changed_by_id") @db.Uuid
-  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz()
+  changedAt      DateTime @default(now()) @map("changed_at") @db.Timestamptz(3)
 
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   machine   Machine @relation(fields: [companyId, machineId], references: [companyId, id], onDelete: Restrict, map: "machine_status_history_company_machine_fkey")
@@ -650,9 +653,9 @@ model MachineMaintenance {
   maintenanceType     String    @map("maintenance_type")
   title               String
   description         String?
-  reportedAt          DateTime  @default(now()) @map("reported_at") @db.Timestamptz()
-  startedAt           DateTime? @map("started_at") @db.Timestamptz()
-  completedAt         DateTime? @map("completed_at") @db.Timestamptz()
+  reportedAt          DateTime  @default(now()) @map("reported_at") @db.Timestamptz(3)
+  startedAt           DateTime? @map("started_at") @db.Timestamptz(3)
+  completedAt         DateTime? @map("completed_at") @db.Timestamptz(3)
   reportedById        String?   @map("reported_by_id") @db.Uuid
   updatedById         String?   @map("updated_by_id") @db.Uuid
   downtimeMinutes     Int?      @map("downtime_minutes")
@@ -662,8 +665,8 @@ model MachineMaintenance {
   status              String    @default("OPEN")
   resolutionNotes     String?   @map("resolution_notes")
   notes               String?
-  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company    Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   machine    Machine @relation(fields: [companyId, machineId], references: [companyId, id], onDelete: Restrict, map: "machine_maintenance_records_company_machine_fkey")
@@ -709,9 +712,9 @@ model Tool {
   createdBy          String?   @map("created_by") @db.Uuid
   updatedBy          String?   @map("updated_by") @db.Uuid
   notes              String?
-  archivedAt         DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  archivedAt         DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company       Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdByUser User?            @relation("ToolCreatedBy", fields: [createdBy], references: [id], onDelete: SetNull)
@@ -745,13 +748,13 @@ model ToolAllocation {
   substitutionReason         String?   @map("substitution_reason")
   allocatedByEmployeeId      String?   @map("allocated_by_employee_id") @db.Uuid
   allocatedToEmployeeId      String?   @map("allocated_to_employee_id") @db.Uuid
-  allocatedAt                DateTime  @default(now()) @map("allocated_at") @db.Timestamptz()
+  allocatedAt                DateTime  @default(now()) @map("allocated_at") @db.Timestamptz(3)
   allocationStatus           String    @default("ALLOCATED") @map("allocation_status")
-  actualStartTime            DateTime? @map("actual_start_time") @db.Timestamptz()
-  actualEndTime              DateTime? @map("actual_end_time") @db.Timestamptz()
+  actualStartTime            DateTime? @map("actual_start_time") @db.Timestamptz(3)
+  actualEndTime              DateTime? @map("actual_end_time") @db.Timestamptz(3)
   remarks                    String?
-  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt                  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company                  Company                             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   tool                     Tool                                @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_allocations_company_tool_fkey")
@@ -780,7 +783,7 @@ model ToolHistory {
   toolId                String   @map("tool_id") @db.Uuid
   toolAllocationId      String?  @map("tool_allocation_id") @db.Uuid
   eventType             String   @map("event_type")
-  eventDate             DateTime @default(now()) @map("event_date") @db.Timestamptz()
+  eventDate             DateTime @default(now()) @map("event_date") @db.Timestamptz(3)
   actualUsageHours      Decimal? @map("actual_usage_hours") @db.Decimal(10, 2)
   remainingLifeBefore   Decimal? @map("remaining_life_before") @db.Decimal(10, 2)
   remainingLifeAfter    Decimal? @map("remaining_life_after") @db.Decimal(10, 2)
@@ -796,7 +799,7 @@ model ToolHistory {
   reference             String?
   sourceId              String?  @map("source_id") @db.Uuid
   remarks               String?
-  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   company     Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
   tool        Tool            @relation(fields: [companyId, toolId], references: [companyId, id], onDelete: Restrict, map: "tool_history_company_tool_fkey")
@@ -828,14 +831,14 @@ model WorkOrder {
   status             String    @default("DRAFT")
   notes              String?
   releasedById       String?   @map("released_by_id") @db.Uuid
-  releasedAt         DateTime? @map("released_at") @db.Timestamptz()
+  releasedAt         DateTime? @map("released_at") @db.Timestamptz(3)
   cancelledById      String?   @map("cancelled_by_id") @db.Uuid
-  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
   cancellationReason String?   @map("cancellation_reason")
   createdById        String?   @map("created_by_id") @db.Uuid
   updatedById        String?   @map("updated_by_id") @db.Uuid
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   customer           Customer            @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict, map: "work_orders_company_customer_fkey")
@@ -877,11 +880,11 @@ model WorkOrderPart {
   priority         String
   dueDate          DateTime  @map("due_date") @db.Date
   technicalNotes   String?   @map("technical_notes")
-  archivedAt       DateTime? @map("archived_at") @db.Timestamptz()
+  archivedAt       DateTime? @map("archived_at") @db.Timestamptz(3)
   createdById      String?   @map("created_by_id") @db.Uuid
   updatedById      String?   @map("updated_by_id") @db.Uuid
-  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company            Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   workOrder          WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "work_order_parts_company_work_order_fkey")
@@ -927,11 +930,11 @@ model GstCache {
   registrationStatus String?   @map("registration_status")
   source             String    @default("MANUAL")
   verificationStatus String    @default("UNVERIFIED") @map("verification_status")
-  lastVerifiedAt     DateTime? @map("last_verified_at") @db.Timestamptz()
+  lastVerifiedAt     DateTime? @map("last_verified_at") @db.Timestamptz(3)
   createdById        String?   @map("created_by_id") @db.Uuid
   updatedById        String?   @map("updated_by_id") @db.Uuid
-  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company   Company @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy User?   @relation("GstCacheCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -961,8 +964,8 @@ model ShiftDefinition {
   isActive        Boolean  @default(true) @map("is_active")
   createdById     String?  @map("created_by_id") @db.Uuid
   updatedById     String?  @map("updated_by_id") @db.Uuid
-  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company       Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
   createdBy     User?                     @relation("ShiftDefCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
@@ -991,8 +994,8 @@ model ShiftWeeklyTemplateSlot {
   isActive          Boolean  @default(true) @map("is_active")
   createdById       String?  @map("created_by_id") @db.Uuid
   updatedById       String?  @map("updated_by_id") @db.Uuid
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company         Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
   shiftDefinition ShiftDefinition @relation(fields: [companyId, shiftDefinitionId], references: [companyId, id], onDelete: Restrict, map: "shift_weekly_template_slots_company_shift_fkey")
@@ -1026,8 +1029,8 @@ model ShiftSchedule {
   notes                   String?
   createdById             String?  @map("created_by_id") @db.Uuid
   updatedById             String?  @map("updated_by_id") @db.Uuid
-  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
   shiftDefinition ShiftDefinition? @relation(fields: [companyId, shiftDefinitionId], references: [companyId, id], onDelete: Restrict, map: "shift_schedules_company_shift_fkey")
@@ -1055,8 +1058,8 @@ model QcSubmission {
   notes             String?
   createdById       String?  @map("created_by_id") @db.Uuid
   updatedById       String?  @map("updated_by_id") @db.Uuid
-  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company         Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   workOrder       WorkOrder           @relation(fields: [companyId, workOrderId], references: [companyId, id], onDelete: Restrict, map: "qc_submissions_company_work_order_fkey")
@@ -1091,13 +1094,13 @@ model QcPiece {
   currentStatus     String    @default("PENDING") @map("current_status")
   inspectionCount   Int       @default(0) @map("inspection_count")
   isInvoiced        Boolean   @default(false) @map("is_invoiced")
-  invoicedAt        DateTime? @map("invoiced_at") @db.Timestamptz()
+  invoicedAt        DateTime? @map("invoiced_at") @db.Timestamptz(3)
   invoiceReference  String?   @map("invoice_reference")
   lastInspectedById String?   @map("last_inspected_by_id") @db.Uuid
-  lastInspectedAt   DateTime? @map("last_inspected_at") @db.Timestamptz()
+  lastInspectedAt   DateTime? @map("last_inspected_at") @db.Timestamptz(3)
   lastRemarks       String?   @map("last_remarks")
-  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company         Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   submission      QcSubmission        @relation(fields: [companyId, qcSubmissionId], references: [companyId, id], onDelete: Restrict, map: "qc_pieces_company_submission_fkey")
@@ -1133,7 +1136,7 @@ model QcPieceInspection {
   remarks         String?
   inspectedById   String?  @map("inspected_by_id") @db.Uuid
   inspectedByName String   @map("inspected_by_name")
-  inspectedAt     DateTime @default(now()) @map("inspected_at") @db.Timestamptz()
+  inspectedAt     DateTime @default(now()) @map("inspected_at") @db.Timestamptz(3)
 
   company       Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
   submission    QcSubmission  @relation(fields: [companyId, qcSubmissionId], references: [companyId, id], onDelete: Restrict, map: "qc_piece_inspections_company_submission_fkey")
@@ -1167,8 +1170,8 @@ model ProductionPlan {
   status                   String   @default("DRAFT")
   createdById              String?  @map("created_by_id") @db.Uuid
   updatedById              String?  @map("updated_by_id") @db.Uuid
-  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt                DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company                Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
   workOrderPart          WorkOrderPart              @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "production_plans_company_part_fkey")
@@ -1212,14 +1215,14 @@ model ProductionPlanRevision {
   changeReason           String?   @map("change_reason")
   notes                  String?
   releasedById           String?   @map("released_by_id") @db.Uuid
-  releasedAt             DateTime? @map("released_at") @db.Timestamptz()
+  releasedAt             DateTime? @map("released_at") @db.Timestamptz(3)
   cancelledById          String?   @map("cancelled_by_id") @db.Uuid
-  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz()
+  cancelledAt            DateTime? @map("cancelled_at") @db.Timestamptz(3)
   cancellationReason     String?   @map("cancellation_reason")
   createdById            String?   @map("created_by_id") @db.Uuid
   updatedById            String?   @map("updated_by_id") @db.Uuid
-  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company                 Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
   productionPlan          ProductionPlan             @relation("PlanRevisions", fields: [companyId, productionPlanId], references: [companyId, id], onDelete: Restrict, map: "production_plan_revisions_company_plan_fkey")
@@ -1269,11 +1272,11 @@ model ProductionOperation {
   cncProgramRevision            String?   @map("cnc_program_revision")
   cncProgramReference           String?   @map("cnc_program_reference")
   status                        String    @default("DRAFT")
-  archivedAt                    DateTime? @map("archived_at") @db.Timestamptz()
+  archivedAt                    DateTime? @map("archived_at") @db.Timestamptz(3)
   createdById                   String?   @map("created_by_id") @db.Uuid
   updatedById                   String?   @map("updated_by_id") @db.Uuid
-  createdAt                     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt                     DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt                     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company          Company                              @relation(fields: [companyId], references: [id], onDelete: Restrict)
   planRevision     ProductionPlanRevision               @relation(fields: [companyId, planRevisionId], references: [companyId, id], onDelete: Restrict, map: "production_operations_company_revision_fkey")
@@ -1318,11 +1321,11 @@ model ProductionOperationToolRequirement {
   estimatedCuttingMinutes Decimal?  @map("estimated_cutting_minutes") @db.Decimal(10, 2)
   technicalNotes          String?   @map("technical_notes")
   preferredToolId         String?   @map("preferred_tool_id") @db.Uuid
-  archivedAt              DateTime? @map("archived_at") @db.Timestamptz()
+  archivedAt              DateTime? @map("archived_at") @db.Timestamptz(3)
   createdById             String?   @map("created_by_id") @db.Uuid
   updatedById             String?   @map("updated_by_id") @db.Uuid
-  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   productionOperation ProductionOperation @relation(fields: [companyId, productionOperationId], references: [companyId, id], onDelete: Restrict, map: "op_tool_reqs_company_operation_fkey")
@@ -1357,9 +1360,9 @@ model ProductionOperationAttachment {
   uploadStatus          String    @default("PENDING_UPLOAD") @map("upload_status")
   notes                 String?
   uploadedById          String?   @map("uploaded_by_id") @db.Uuid
-  archivedAt            DateTime? @map("archived_at") @db.Timestamptz()
-  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+  archivedAt            DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company             Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
   productionOperation ProductionOperation @relation(fields: [companyId, productionOperationId], references: [companyId, id], onDelete: Restrict, map: "op_attachments_company_operation_fkey")
@@ -1395,8 +1398,8 @@ model ProductionBatch {
   notes            String?
   createdById      String?  @map("created_by_id") @db.Uuid
   updatedById      String?  @map("updated_by_id") @db.Uuid
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
-  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   company        Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
   workOrderPart  WorkOrderPart          @relation(fields: [companyId, workOrderPartId], references: [companyId, id], onDelete: Restrict, map: "production_batches_company_part_fkey")
@@ -1433,7 +1436,7 @@ model ProductionPlanAuditEvent {
   actorUserId      String?  @map("actor_user_id") @db.Uuid
   remarks          String?
   metadata         Json?    @db.JsonB
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   company        Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
   productionPlan ProductionPlan          @relation(fields: [companyId, productionPlanId], references: [companyId, id], onDelete: Restrict, map: "plan_audit_events_company_plan_fkey")

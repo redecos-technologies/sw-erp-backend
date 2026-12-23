@@ -16,12 +16,25 @@ import {
   findMachineFilterSetByIdInTx,
 } from '../machine-filters/machine-filters.repository.js';
 import type {
+  MachineEligibilitySqlFilters,
   MachineFilterConfig,
   MachineFilterWarning,
 } from '../machine-filters/machine-filters.types.js';
 import { validateAndInspectMachineFilter } from '../machine-filters/machine-filters.validator.js';
-import type { MachineAxesConfiguration, MachineListItemDto } from '../machines/machines.types.js';
-import { PLANNER_AXIS_SATISFACTION_MAP } from '../machines/planner-reference.js';
+import type {
+  MachineAxesConfiguration,
+  MachineControllerBrand,
+  MachineCoolantType,
+  MachineListItemDto,
+  MachineOperationalStatus,
+  MachineSpindleTaper,
+  MachineSubType,
+} from '../machines/machines.types.js';
+import {
+  type Iso513MaterialGroup,
+  PLANNER_AXIS_SATISFACTION_MAP,
+} from '../machines/planner-reference.js';
+import { evaluateMaterialCompatibility } from './material-compatibility.js';
 import { isValidQuantityForUom } from '../work-orders/work-orders.schemas.js';
 import type { WorkOrderUnitOfMeasure } from '../work-orders/work-orders.types.js';
 import {
@@ -2675,14 +2688,31 @@ function evaluateMachineEligibility(
     requiredAxes?: MachineAxesConfiguration | undefined;
     preferredSubtype?: string | undefined;
     requiresTsc: boolean;
+    requiredCoolantTypes?: readonly MachineCoolantType[] | undefined;
     minToolsRequired?: number | undefined;
+    manufacturer?: string | undefined;
+    model?: string | undefined;
+    shopFloorBay?: string | undefined;
+    minXTravelMm?: number | undefined;
+    minYTravelMm?: number | undefined;
+    minZTravelMm?: number | undefined;
+    minTableLengthMm?: number | undefined;
+    minTableWidthMm?: number | undefined;
+    minMaxWorkpieceWeightKg?: number | undefined;
+    minSpindleRpm?: number | undefined;
+    minSpindlePowerKw?: number | undefined;
+    spindleTaper?: MachineSpindleTaper | undefined;
+    controllerBrand?: MachineControllerBrand | undefined;
+    materialGroup?: Iso513MaterialGroup | undefined;
   },
 ): EligibleMachineEvaluationDto {
   const failedReasons: string[] = [];
+  const preferenceMismatches: string[] = [];
   const warnings: string[] = [];
   let requiresMaintenanceAcknowledgement = false;
   let rotatedOrientationMatched = false;
 
+  // Hard eligibility safety rules (never downgraded to preference mismatches)
   if (machine.operationalStatus === 'BREAKDOWN') {
     failedReasons.push('Machine is currently in BREAKDOWN status and is blocked from assignment.');
   } else if (machine.operationalStatus === 'MAINTENANCE') {
@@ -2690,14 +2720,6 @@ function evaluateMachineEligibility(
     warnings.push(
       'Machine is currently in MAINTENANCE status. Explicit planner acknowledgement is required.',
     );
-  }
-
-  if (criteria.preferredSubtype && criteria.preferredSubtype !== 'ANY') {
-    if (machine.machineSubtype !== criteria.preferredSubtype) {
-      failedReasons.push(
-        `Machine subtype (${machine.machineSubtype ?? 'UNSET'}) does not match requested ${criteria.preferredSubtype}.`,
-      );
-    }
   }
 
   if (criteria.requiredAxes) {
@@ -2715,8 +2737,20 @@ function evaluateMachineEligibility(
     }
   }
 
-  if (criteria.requiresTsc && !machine.coolantTypes.includes('THROUGH_SPINDLE_TSC')) {
-    failedReasons.push('Machine does not support Through-Spindle Coolant (THROUGH_SPINDLE_TSC).');
+  const requiredCoolants = new Set<MachineCoolantType>(criteria.requiredCoolantTypes ?? []);
+  if (criteria.requiresTsc) {
+    requiredCoolants.add('THROUGH_SPINDLE_TSC');
+  }
+  for (const coolant of requiredCoolants) {
+    if (!machine.coolantTypes.includes(coolant)) {
+      if (coolant === 'THROUGH_SPINDLE_TSC') {
+        failedReasons.push(
+          'Machine does not support Through-Spindle Coolant (THROUGH_SPINDLE_TSC).',
+        );
+      } else {
+        failedReasons.push(`Machine does not support required coolant capability (${coolant}).`);
+      }
+    }
   }
 
   if (criteria.minToolsRequired !== undefined) {
@@ -2779,11 +2813,123 @@ function evaluateMachineEligibility(
     }
   }
 
+  // Planner Preference Filters (narrow/annotate without fabricating safety failures)
+  if (criteria.preferredSubtype && criteria.preferredSubtype !== 'ANY') {
+    if (machine.machineSubtype !== criteria.preferredSubtype) {
+      preferenceMismatches.push(
+        `Subtype (${machine.machineSubtype ?? 'UNSET'}) differs from preferred ${criteria.preferredSubtype}.`,
+      );
+    }
+  }
+  if (criteria.manufacturer) {
+    const needle = criteria.manufacturer.trim().toLowerCase();
+    if (!machine.manufacturer || !machine.manufacturer.toLowerCase().includes(needle)) {
+      preferenceMismatches.push(
+        `Manufacturer (${machine.manufacturer ?? 'UNSET'}) does not match "${criteria.manufacturer}".`,
+      );
+    }
+  }
+  if (criteria.model) {
+    const needle = criteria.model.trim().toLowerCase();
+    if (!machine.model || !machine.model.toLowerCase().includes(needle)) {
+      preferenceMismatches.push(
+        `Model (${machine.model ?? 'UNSET'}) does not match "${criteria.model}".`,
+      );
+    }
+  }
+  if (criteria.shopFloorBay) {
+    const needle = criteria.shopFloorBay.trim().toLowerCase();
+    if (!machine.shopFloorBay || !machine.shopFloorBay.toLowerCase().includes(needle)) {
+      preferenceMismatches.push(
+        `Shop-floor bay (${machine.shopFloorBay ?? 'UNSET'}) does not match "${criteria.shopFloorBay}".`,
+      );
+    }
+  }
+  if (criteria.minXTravelMm !== undefined) {
+    if (machine.xTravelMm === null || machine.xTravelMm < criteria.minXTravelMm) {
+      preferenceMismatches.push(
+        `X travel (${machine.xTravelMm ?? 'UNSET'} mm) is below preferred minimum ${criteria.minXTravelMm} mm.`,
+      );
+    }
+  }
+  if (criteria.minYTravelMm !== undefined) {
+    if (machine.yTravelMm === null || machine.yTravelMm < criteria.minYTravelMm) {
+      preferenceMismatches.push(
+        `Y travel (${machine.yTravelMm ?? 'UNSET'} mm) is below preferred minimum ${criteria.minYTravelMm} mm.`,
+      );
+    }
+  }
+  if (criteria.minZTravelMm !== undefined) {
+    if (machine.zTravelMm === null || machine.zTravelMm < criteria.minZTravelMm) {
+      preferenceMismatches.push(
+        `Z travel (${machine.zTravelMm ?? 'UNSET'} mm) is below preferred minimum ${criteria.minZTravelMm} mm.`,
+      );
+    }
+  }
+  if (criteria.minTableLengthMm !== undefined) {
+    if (machine.tableLengthMm === null || machine.tableLengthMm < criteria.minTableLengthMm) {
+      preferenceMismatches.push(
+        `Table length (${machine.tableLengthMm ?? 'UNSET'} mm) is below preferred minimum ${criteria.minTableLengthMm} mm.`,
+      );
+    }
+  }
+  if (criteria.minTableWidthMm !== undefined) {
+    if (machine.tableWidthMm === null || machine.tableWidthMm < criteria.minTableWidthMm) {
+      preferenceMismatches.push(
+        `Table width (${machine.tableWidthMm ?? 'UNSET'} mm) is below preferred minimum ${criteria.minTableWidthMm} mm.`,
+      );
+    }
+  }
+  if (criteria.minMaxWorkpieceWeightKg !== undefined) {
+    if (
+      machine.maxWorkpieceWeightKg === null ||
+      machine.maxWorkpieceWeightKg < criteria.minMaxWorkpieceWeightKg
+    ) {
+      preferenceMismatches.push(
+        `Max workpiece weight (${machine.maxWorkpieceWeightKg ?? 'UNSET'} kg) is below preferred minimum ${criteria.minMaxWorkpieceWeightKg} kg.`,
+      );
+    }
+  }
+  if (criteria.minSpindleRpm !== undefined) {
+    if (machine.maxSpindleRpm === null || machine.maxSpindleRpm < criteria.minSpindleRpm) {
+      preferenceMismatches.push(
+        `Spindle RPM (${machine.maxSpindleRpm ?? 'UNSET'}) is below preferred minimum ${criteria.minSpindleRpm} RPM.`,
+      );
+    }
+  }
+  if (criteria.minSpindlePowerKw !== undefined) {
+    const power = machine.spindlePowerKw !== null ? Number(machine.spindlePowerKw) : null;
+    if (power === null || !Number.isFinite(power) || power < criteria.minSpindlePowerKw) {
+      preferenceMismatches.push(
+        `Spindle power (${machine.spindlePowerKw ?? 'UNSET'} kW) is below preferred minimum ${criteria.minSpindlePowerKw} kW.`,
+      );
+    }
+  }
+  if (criteria.spindleTaper) {
+    if (machine.spindleTaper !== criteria.spindleTaper) {
+      preferenceMismatches.push(
+        `Spindle taper (${machine.spindleTaper ?? 'UNSET'}) differs from preferred ${criteria.spindleTaper}.`,
+      );
+    }
+  }
+  if (criteria.controllerBrand) {
+    if (machine.controllerBrand !== criteria.controllerBrand) {
+      preferenceMismatches.push(
+        `Controller (${machine.controllerBrand ?? 'UNSET'}) differs from preferred ${criteria.controllerBrand}.`,
+      );
+    }
+  }
+
+  const materialCompat = evaluateMaterialCompatibility(machine, criteria.materialGroup);
+
   return {
     machineId: machine.id,
     machineCode: machine.machineCode,
     machineName: machine.machineName,
     machineSubtype: machine.machineSubtype,
+    manufacturer: machine.manufacturer,
+    model: machine.model,
+    shopFloorBay: machine.shopFloorBay,
     operationalStatus: machine.operationalStatus,
     axesConfiguration: machine.axesConfiguration,
     xTravelMm: machine.xTravelMm,
@@ -2801,10 +2947,16 @@ function evaluateMachineEligibility(
     controllerModel: machine.controllerModel,
     hourlyRate: machine.hourlyRate,
     eligible: failedReasons.length === 0,
+    matchesPreferences: preferenceMismatches.length === 0,
     requiresMaintenanceAcknowledgement,
     rotatedOrientationMatched,
     failedReasons,
+    preferenceMismatches,
     warnings,
+    materialMatchStatus: materialCompat.materialMatchStatus,
+    materialMatchedReasons: materialCompat.materialMatchedReasons,
+    materialMismatchedReasons: materialCompat.materialMismatchedReasons,
+    materialMissingSpecs: materialCompat.materialMissingSpecs,
   };
 }
 
@@ -2861,7 +3013,7 @@ export async function findEligibleMachinesForRevision(
     const definitions = await listAllCompanyAttributeDefinitionsInTx(tx, actor.companyId);
 
     let appliedFilterSetId: string | null = null;
-    let effectiveFilterConfig: MachineFilterConfig | undefined;
+    const mergedConditions: MachineFilterConfig['conditions'] = [];
     const filterWarnings: Array<{
       source: string;
       field: string;
@@ -2881,7 +3033,7 @@ export async function findEligibleMachinesForRevision(
         definitions,
         mode: 'saved-apply',
       });
-      effectiveFilterConfig = inspected.filterConfig;
+      mergedConditions.push(...inspected.filterConfig.conditions);
       for (const w of inspected.warnings as MachineFilterWarning[]) {
         filterWarnings.push({ source: 'SAVED_FILTER_SET', ...w });
       }
@@ -2893,27 +3045,71 @@ export async function findEligibleMachinesForRevision(
         definitions,
         mode: 'strict',
       });
-      effectiveFilterConfig = inspected.filterConfig;
+      mergedConditions.push(...inspected.filterConfig.conditions);
       for (const w of inspected.warnings as MachineFilterWarning[]) {
         filterWarnings.push({ source: 'INLINE_FILTER', ...w });
       }
     }
 
-    const { items: rawMachines } = await filterMachinesInTx(tx, {
-      companyId: actor.companyId,
-      page: 1,
-      limit: 1000,
-      sortBy: input.sortBy,
-      sortOrder: input.sortOrder,
-      includeArchived: false,
-      search: input.search,
-      filterConfig: effectiveFilterConfig,
-      definitions,
-    });
+    const effectiveFilterConfig: MachineFilterConfig | undefined =
+      mergedConditions.length > 0 ? { logic: 'AND', conditions: mergedConditions } : undefined;
 
-    const filteredMachines = input.includeMaintenance
-      ? rawMachines
-      : rawMachines.filter((m) => m.operationalStatus !== 'MAINTENANCE');
+    const effectiveOperationalStatuses: MachineOperationalStatus[] | undefined =
+      input.operationalStatuses && input.operationalStatuses.length > 0
+        ? input.includeMaintenance
+          ? input.operationalStatuses
+          : input.operationalStatuses.filter((s) => s !== 'MAINTENANCE')
+        : input.includeMaintenance
+          ? undefined
+          : ['ACTIVE', 'BREAKDOWN'];
+
+    const preferredSubtypeFilter: MachineSubType | undefined =
+      input.preferredSubtype && input.preferredSubtype !== 'ANY'
+        ? input.preferredSubtype
+        : undefined;
+
+    const sqlFilters: MachineEligibilitySqlFilters = {
+      operationalStatuses:
+        effectiveOperationalStatuses && effectiveOperationalStatuses.length === 0
+          ? (['ACTIVE'] as const).slice(0, 0)
+          : effectiveOperationalStatuses,
+      ...(input.preferenceMatchMode === 'FILTER'
+        ? {
+            manufacturer: input.manufacturer,
+            model: input.model,
+            shopFloorBay: input.shopFloorBay,
+            preferredSubtype: preferredSubtypeFilter,
+            minXTravelMm: input.minXTravelMm,
+            minYTravelMm: input.minYTravelMm,
+            minZTravelMm: input.minZTravelMm,
+            minTableLengthMm: input.minTableLengthMm,
+            minTableWidthMm: input.minTableWidthMm,
+            minMaxWorkpieceWeightKg: input.minMaxWorkpieceWeightKg,
+            minSpindleRpm: input.minSpindleRpm,
+            minSpindlePowerKw: input.minSpindlePowerKw,
+            spindleTaper: input.spindleTaper,
+            controllerBrand: input.controllerBrand,
+          }
+        : {}),
+    };
+
+    const forceEmptyStatusResult =
+      effectiveOperationalStatuses !== undefined && effectiveOperationalStatuses.length === 0;
+
+    const { items: filteredMachines } = forceEmptyStatusResult
+      ? { items: [] as MachineListItemDto[] }
+      : await filterMachinesInTx(tx, {
+          companyId: actor.companyId,
+          page: 1,
+          limit: 1000,
+          sortBy: input.sortBy,
+          sortOrder: input.sortOrder,
+          includeArchived: false,
+          search: input.search,
+          filterConfig: effectiveFilterConfig,
+          definitions,
+          sqlFilters,
+        });
 
     const evaluated = filteredMachines.map((m) =>
       evaluateMachineEligibility(m, {
@@ -2928,17 +3124,54 @@ export async function findEligibleMachinesForRevision(
         requiredAxes: input.requiredAxes,
         preferredSubtype: input.preferredSubtype,
         requiresTsc: input.requiresTsc,
+        requiredCoolantTypes: input.requiredCoolantTypes,
         minToolsRequired: input.minToolsRequired,
+        manufacturer: input.manufacturer,
+        model: input.model,
+        shopFloorBay: input.shopFloorBay,
+        minXTravelMm: input.minXTravelMm,
+        minYTravelMm: input.minYTravelMm,
+        minZTravelMm: input.minZTravelMm,
+        minTableLengthMm: input.minTableLengthMm,
+        minTableWidthMm: input.minTableWidthMm,
+        minMaxWorkpieceWeightKg: input.minMaxWorkpieceWeightKg,
+        minSpindleRpm: input.minSpindleRpm,
+        minSpindlePowerKw: input.minSpindlePowerKw,
+        spindleTaper: input.spindleTaper,
+        controllerBrand: input.controllerBrand,
+        materialGroup: input.materialGroup,
       }),
     );
 
-    // Deterministic non-ranking partition: eligible machines first while preserving SQL sort order
+    // Server-side material preference filtering before counts & pagination (never downgrades hard eligibility checks)
+    const afterMaterialFilter =
+      input.materialGroup && input.materialMatchMode === 'FILTER'
+        ? evaluated.filter((e) => e.materialMatchStatus === 'MATCH')
+        : evaluated;
+
+    // Deterministic non-ranking partition: eligible + matching preferences first, then eligible, then ineligible (preserving SQL sort order)
     const ordered = [
-      ...evaluated.filter((e) => e.eligible),
-      ...evaluated.filter((e) => !e.eligible),
+      ...afterMaterialFilter.filter((e) => e.eligible && e.matchesPreferences),
+      ...afterMaterialFilter.filter((e) => e.eligible && !e.matchesPreferences),
+      ...afterMaterialFilter.filter((e) => !e.eligible),
     ];
 
     const totalItems = ordered.length;
+    const eligibleCount = ordered.filter((e) => e.eligible).length;
+    const ineligibleCount = totalItems - eligibleCount;
+    const maintenanceCount = ordered.filter((e) => e.operationalStatus === 'MAINTENANCE').length;
+    const preferenceMatchCount = ordered.filter((e) => e.eligible && e.matchesPreferences).length;
+    const materialCounts = input.materialGroup
+      ? {
+          matchCount: ordered.filter((e) => e.materialMatchStatus === 'MATCH').length,
+          partialMatchCount: ordered.filter((e) => e.materialMatchStatus === 'PARTIAL_MATCH')
+            .length,
+          mismatchCount: ordered.filter((e) => e.materialMatchStatus === 'MISMATCH').length,
+          insufficientSpecsCount: ordered.filter(
+            (e) => e.materialMatchStatus === 'INSUFFICIENT_SPECS',
+          ).length,
+        }
+      : null;
     const start = (input.page - 1) * input.limit;
 
     return {
@@ -2951,9 +3184,18 @@ export async function findEligibleMachinesForRevision(
         clearanceYMm: input.clearanceYMm,
         clearanceZMm: input.clearanceZMm,
         materialGroup: input.materialGroup ?? null,
+        materialMatchMode: input.materialGroup ? input.materialMatchMode : null,
         surfaceFinishRequirement: input.surfaceFinishRequirement ?? null,
       },
       items: ordered.slice(start, start + input.limit),
+      counts: {
+        totalMatching: totalItems,
+        eligibleCount,
+        ineligibleCount,
+        maintenanceCount,
+        preferenceMatchCount,
+      },
+      materialCounts,
       pagination: {
         page: input.page,
         limit: input.limit,

@@ -3,6 +3,7 @@ import { sendCreated, sendSuccess } from '../../shared/utils/index.js';
 import type {
   CreateUserInput,
   TransferOwnershipInput,
+  UpdateMyPreferencesInput,
   UpdateUserRoleInput,
 } from './users.schemas.js';
 import * as usersService from './users.service.js';
@@ -100,6 +101,33 @@ export async function transferOwnershipHandler(
     const input = req.body as TransferOwnershipInput;
     const result = await usersService.transferOwnership(input.newOwnerId, input.newOwnerEmail);
     sendSuccess(res, result, 'Ownership transferred successfully');
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function getMyPreferencesHandler(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const prefs = await usersService.getMyPreferences();
+    sendSuccess(res, prefs);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateMyPreferencesHandler(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    const input = req.body as UpdateMyPreferencesInput;
+    const prefs = await usersService.updateMyPreferences(input);
+    sendSuccess(res, prefs, 'User timezone preferences updated');
   } catch (error) {
     next(error);
   }

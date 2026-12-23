@@ -4,7 +4,11 @@ import { uuidSchema } from '../../shared/schemas/index.js';
 import { machineFilterConfigSchema } from '../machine-filters/machine-filters.schemas.js';
 import {
   MACHINE_AXES_CONFIGURATIONS,
+  MACHINE_CONTROLLER_BRANDS,
+  MACHINE_COOLANT_TYPES,
+  MACHINE_OPERATIONAL_STATUSES,
   MACHINE_SORT_FIELDS,
+  MACHINE_SPINDLE_TAPERS,
   MACHINE_SUBTYPES,
 } from '../machines/machines.types.js';
 import {
@@ -459,10 +463,43 @@ export const eligibleMachinesBodySchema = z
     requiredAxes: z.enum(MACHINE_AXES_CONFIGURATIONS).optional(),
     preferredSubtype: z.enum([...MACHINE_SUBTYPES, 'ANY']).optional(),
     materialGroup: z.enum(ISO_513_MATERIAL_GROUP_CODES).optional(),
+    materialMatchMode: z.enum(['FILTER', 'ANNOTATE']).default('FILTER'),
     surfaceFinishRequirement: z.enum(SURFACE_FINISH_REQUIREMENT_CODES).optional(),
     requiresTsc: z.boolean().default(false),
     minToolsRequired: z.number().int().min(1).max(500).optional(),
     includeMaintenance: z.boolean().default(true),
+    // Advanced Machine Specification Filters (validated against Machine Master schema)
+    manufacturer: z
+      .string()
+      .trim()
+      .max(100)
+      .transform((v) => (v === '' ? undefined : v))
+      .optional(),
+    model: z
+      .string()
+      .trim()
+      .max(100)
+      .transform((v) => (v === '' ? undefined : v))
+      .optional(),
+    shopFloorBay: z
+      .string()
+      .trim()
+      .max(100)
+      .transform((v) => (v === '' ? undefined : v))
+      .optional(),
+    minXTravelMm: z.number().int().min(1).max(50000).optional(),
+    minYTravelMm: z.number().int().min(1).max(50000).optional(),
+    minZTravelMm: z.number().int().min(1).max(50000).optional(),
+    minTableLengthMm: z.number().int().min(1).max(50000).optional(),
+    minTableWidthMm: z.number().int().min(1).max(50000).optional(),
+    minMaxWorkpieceWeightKg: z.number().int().min(1).max(500000).optional(),
+    minSpindleRpm: z.number().int().min(1).max(200000).optional(),
+    minSpindlePowerKw: z.number().positive().max(1000).optional(),
+    spindleTaper: z.enum(MACHINE_SPINDLE_TAPERS).optional(),
+    controllerBrand: z.enum(MACHINE_CONTROLLER_BRANDS).optional(),
+    requiredCoolantTypes: z.array(z.enum(MACHINE_COOLANT_TYPES)).max(4).optional(),
+    operationalStatuses: z.array(z.enum(MACHINE_OPERATIONAL_STATUSES)).min(1).max(3).optional(),
+    preferenceMatchMode: z.enum(['FILTER', 'ANNOTATE']).default('FILTER'),
   })
   .strict();
 

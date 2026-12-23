@@ -3,6 +3,8 @@ import { Prisma } from '../../generated/prisma/client.js';
 import { getRequiredTenantContext } from '../../infrastructure/context/request-context.js';
 import { isUniqueConstraintError } from '../../infrastructure/prisma/prisma-errors.js';
 import { withTenantTransaction } from '../../infrastructure/prisma/tenant-transaction.js';
+import { zonedWallTimeToUtc } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import { USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
 import {
   BadRequestError,
@@ -716,6 +718,8 @@ export async function createResharpeningRecord(
         locked.status === TOOL_STATUS.DAMAGED);
 
     const now = new Date();
+    const companyTimeZone = await getCompanyTimeZoneInTx(tx, actor.companyId);
+    const eventDate = zonedWallTimeToUtc(input.serviceDate, '00:00', companyTimeZone);
     const updatedTool = await updateToolByIdInTx(tx, actor.companyId, toolId, {
       toolCondition: conditionAfter,
       ...(restored ? { remainingLifeHours: lifeAfter } : {}),
@@ -730,7 +734,7 @@ export async function createResharpeningRecord(
       companyId: actor.companyId,
       toolId,
       eventType: input.serviceType,
-      eventDate: new Date(`${input.serviceDate}T00:00:00.000Z`),
+      eventDate,
       actualUsageHours: restored,
       remainingLifeBefore: lifeBefore,
       remainingLifeAfter: lifeAfter,

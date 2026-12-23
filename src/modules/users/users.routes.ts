@@ -8,14 +8,17 @@ import {
   createUserHandler,
   deactivateUserHandler,
   deleteUserHandler,
+  getMyPreferencesHandler,
   getUserByIdHandler,
   listUsersHandler,
   transferOwnershipHandler,
+  updateMyPreferencesHandler,
   updateUserRoleHandler,
 } from './users.controller.js';
 import {
   createUserBodySchema,
   transferOwnershipBodySchema,
+  updateMyPreferencesBodySchema,
   updateUserRoleBodySchema,
   userIdParamsSchema,
 } from './users.schemas.js';
@@ -23,6 +26,14 @@ import {
 const usersRouter = Router();
 
 usersRouter.use(authenticate, resolveCompany);
+
+usersRouter.get('/me/preferences', getMyPreferencesHandler);
+
+usersRouter.patch(
+  '/me/preferences',
+  validateRequest({ body: updateMyPreferencesBodySchema }),
+  updateMyPreferencesHandler,
+);
 
 usersRouter.get('/', authorize([USER_ROLES.OWNER, USER_ROLES.ADMIN]), listUsersHandler);
 

@@ -6,6 +6,7 @@ import {
   type UserRoleId,
 } from '../../shared/constants/roles.js';
 import { uuidSchema } from '../../shared/schemas/index.js';
+import { ianaTimeZoneSchema, userTimeFormatSchema } from '../../shared/utils/datetime.js';
 
 const roleIdSchema = z
   .number()
@@ -32,6 +33,7 @@ export const createUserBodySchema = z
       })
       .optional(),
     password: z.string().min(8).max(128),
+    timezone: ianaTimeZoneSchema.nullable().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -96,6 +98,17 @@ export const transferOwnershipBodySchema = z
   })
   .strict();
 
+export const updateMyPreferencesBodySchema = z
+  .object({
+    timezone: ianaTimeZoneSchema.nullable().optional(),
+    timeFormat: userTimeFormatSchema.optional(),
+  })
+  .strict()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one preference field (timezone or timeFormat) must be provided',
+  });
+
 export type CreateUserInput = z.infer<typeof createUserBodySchema>;
 export type UpdateUserRoleInput = z.infer<typeof updateUserRoleBodySchema>;
 export type TransferOwnershipInput = z.infer<typeof transferOwnershipBodySchema>;
+export type UpdateMyPreferencesInput = z.infer<typeof updateMyPreferencesBodySchema>;

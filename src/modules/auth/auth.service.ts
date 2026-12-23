@@ -23,6 +23,7 @@ import {
   withTenantTransaction,
 } from '../../infrastructure/prisma/tenant-transaction.js';
 import { DEVICE_STATUS } from '../../shared/constants/devices.js';
+import { DEFAULT_COMPANY_TIMEZONE } from '../../shared/utils/datetime.js';
 import { assertUserRoleId, USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
 import {
   BadRequestError,
@@ -65,6 +66,7 @@ export interface RegisterCompanyResult {
     id: string;
     name: string;
     slug: string;
+    timezone: string;
   };
   user: AuthUserSummary & { email: string };
 }
@@ -166,11 +168,13 @@ export async function registerCompany(input: RegisterCompanyInput): Promise<Regi
             ...(input.address !== undefined ? { address: input.address } : {}),
             ...(input.phone !== undefined ? { phone: input.phone } : {}),
             ...(input.companyEmail !== undefined ? { email: input.companyEmail } : {}),
+            timezone: input.timezone ?? DEFAULT_COMPANY_TIMEZONE,
           },
           select: {
             id: true,
             name: true,
             slug: true,
+            timezone: true,
           },
         });
 

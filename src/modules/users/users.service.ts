@@ -18,6 +18,8 @@ import {
   NotFoundError,
 } from '../../shared/errors/index.js';
 import { revokeSessionsByUserInTx } from '../sessions/sessions.repository.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
+import { resolveEffectiveTimeZone, type UserTimeFormat } from '../../shared/utils/datetime.js';
 import {
   createUserInCompany,
   findActiveOwnerInCompany,
@@ -27,7 +29,11 @@ import {
   userPublicSelect,
   type UserPublicRecord,
 } from './users.repository.js';
-import type { CreateUserInput, UpdateUserRoleInput } from './users.schemas.js';
+import type {
+  CreateUserInput,
+  UpdateMyPreferencesInput,
+  UpdateUserRoleInput,
+} from './users.schemas.js';
 
 export const CREATION_PERMISSIONS: Record<UserRoleId, readonly UserRoleId[]> = {
   [USER_ROLES.OWNER]: [USER_ROLES.ADMIN],
@@ -159,6 +165,7 @@ export async function createUser(input: CreateUserInput): Promise<UserPublicReco
         username: normalizedUsername,
         passwordHash,
         fullName: input.fullName,
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
       }),
     );
 
@@ -441,3 +448,74 @@ export async function deleteUser(targetUserId: string): Promise<void> {
       invalidateDeviceSessionCacheByUser(companyId, newOwnerId);
     }
   }
+
+export interface UserPreferencesDto {
+  userId: string;
+  timezone: string | null;
+  timeFormat: UserTimeFormat;
+  companyTimezone: string;
+  effectiveTimezone: string;
+}
+
+export async function getMyPreferences(): Promise<UserPreferencesDto> {
+  const actor = getRequiredTenantContext();
+
+  return withTenantTransaction(async (tx) => {
+    const [user, companyTimezone] = await Promise.all([
+      tx.user.findFirst({
+        where: { id: actor.userId, companyId: actor.companyId },
+        select: { id: true, timezone: true, timeFormat: true, isActive: true },
+      }),
+      getCompanyTimeZoneInTx(tx, actor.companyId),
+    ]);
+
+    if (!user || !user.isActive) {
+      throw new NotFoundError('Active user account not found.');
+    }
+
+    return {
+      userId: user.id,
+      timezone: user.timezone,
+      timeFormat: (user.timeFormat === '12h' ? '12h' : '24h') satisfies UserTimeFormat,
+      companyTimezone,
+      effectiveTimezone: resolveEffectiveTimeZone(user.timezone, companyTimezone),
+    };
+  });
+}
+
+export async function updateMyPreferences(
+  input: UpdateMyPreferencesInput,
+): Promise<UserPreferencesDto> {
+  const actor = getRequiredTenantContext();
+
+  return withTenantTransaction(async (tx) => {
+    const [existing, companyTimezone] = await Promise.all([
+      tx.user.findFirst({
+        where: { id: actor.userId, companyId: actor.companyId },
+        select: { id: true, isActive: true },
+      }),
+      getCompanyTimeZoneInTx(tx, actor.companyId),
+    ]);
+
+    if (!existing || !existing.isActive) {
+      throw new NotFoundError('Active user account not found.');
+    }
+
+    const updated = await tx.user.update({
+      where: { id: existing.id },
+      data: {
+        ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
+        ...(input.timeFormat !== undefined ? { timeFormat: input.timeFormat } : {}),
+      },
+      select: { id: true, timezone: true, timeFormat: true },
+    });
+
+    return {
+      userId: updated.id,
+      timezone: updated.timezone,
+      timeFormat: (updated.timeFormat === '12h' ? '12h' : '24h') satisfies UserTimeFormat,
+      companyTimezone,
+      effectiveTimezone: resolveEffectiveTimeZone(updated.timezone, companyTimezone),
+    };
+  });
+}

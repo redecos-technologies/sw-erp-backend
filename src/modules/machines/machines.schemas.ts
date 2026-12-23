@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PAGINATION } from '../../shared/constants/index.js';
 import { uuidSchema } from '../../shared/schemas/index.js';
+import { utcTimestampStringSchema } from '../../shared/utils/datetime.js';
 import {
   MACHINE_AXES_CONFIGURATIONS,
   MACHINE_CONTROLLER_BRANDS,
@@ -57,12 +58,7 @@ const isoDateOnlySchema = z
   })
   .optional();
 
-const isoDateTimeSchema = z
-  .string()
-  .trim()
-  .datetime({ offset: true, message: 'Must be a valid ISO-8601 timestamp with timezone' })
-  .nullable()
-  .optional();
+const isoDateTimeSchema = utcTimestampStringSchema.nullable().optional();
 
 const decimalMoneySchema = z
   .union([z.number(), z.string().trim()])

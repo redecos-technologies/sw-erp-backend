@@ -6,6 +6,7 @@ import type {
 import type { MachineSortField } from '../machines/machines.types.js';
 import {
   STANDARD_MACHINE_FILTER_FIELD_MAP,
+  type MachineEligibilitySqlFilters,
   type MachineFilterCondition,
   type MachineFilterConfig,
 } from './machine-filters.types.js';
@@ -231,8 +232,9 @@ export function buildMachinesFilterWhereSql(params: {
   search?: string | undefined;
   filterConfig?: MachineFilterConfig | undefined;
   definitions: readonly MachineAttributeDefinitionDto[];
+  sqlFilters?: MachineEligibilitySqlFilters | undefined;
 }): Prisma.Sql {
-  const { companyId, includeArchived, search, filterConfig, definitions } = params;
+  const { companyId, includeArchived, search, filterConfig, definitions, sqlFilters } = params;
   const defByKey = new Map(definitions.map((d) => [d.key, d]));
 
   const clauses: Prisma.Sql[] = [Prisma.sql`m.company_id = ${companyId}::uuid`];
@@ -262,6 +264,62 @@ export function buildMachinesFilterWhereSql(params: {
         const def = defByKey.get(cond.field);
         clauses.push(buildCustomConditionSql(cond, def?.dataType));
       }
+    }
+  }
+
+  if (sqlFilters) {
+    if (sqlFilters.manufacturer) {
+      const pattern = `%${escapeLikePattern(sqlFilters.manufacturer.trim())}%`;
+      clauses.push(Prisma.sql`m.manufacturer ILIKE ${pattern} ESCAPE '\\'`);
+    }
+    if (sqlFilters.model) {
+      const pattern = `%${escapeLikePattern(sqlFilters.model.trim())}%`;
+      clauses.push(Prisma.sql`m.model ILIKE ${pattern} ESCAPE '\\'`);
+    }
+    if (sqlFilters.shopFloorBay) {
+      const pattern = `%${escapeLikePattern(sqlFilters.shopFloorBay.trim())}%`;
+      clauses.push(Prisma.sql`m.shop_floor_bay ILIKE ${pattern} ESCAPE '\\'`);
+    }
+    if (sqlFilters.preferredSubtype) {
+      clauses.push(Prisma.sql`m.machine_subtype::text = ${sqlFilters.preferredSubtype}`);
+    }
+    if (sqlFilters.minXTravelMm !== undefined) {
+      clauses.push(Prisma.sql`(m.x_travel_mm IS NOT NULL AND m.x_travel_mm >= ${sqlFilters.minXTravelMm})`);
+    }
+    if (sqlFilters.minYTravelMm !== undefined) {
+      clauses.push(Prisma.sql`(m.y_travel_mm IS NOT NULL AND m.y_travel_mm >= ${sqlFilters.minYTravelMm})`);
+    }
+    if (sqlFilters.minZTravelMm !== undefined) {
+      clauses.push(Prisma.sql`(m.z_travel_mm IS NOT NULL AND m.z_travel_mm >= ${sqlFilters.minZTravelMm})`);
+    }
+    if (sqlFilters.minTableLengthMm !== undefined) {
+      clauses.push(Prisma.sql`(m.table_length_mm IS NOT NULL AND m.table_length_mm >= ${sqlFilters.minTableLengthMm})`);
+    }
+    if (sqlFilters.minTableWidthMm !== undefined) {
+      clauses.push(Prisma.sql`(m.table_width_mm IS NOT NULL AND m.table_width_mm >= ${sqlFilters.minTableWidthMm})`);
+    }
+    if (sqlFilters.minMaxWorkpieceWeightKg !== undefined) {
+      clauses.push(
+        Prisma.sql`(m.max_workpiece_weight_kg IS NOT NULL AND m.max_workpiece_weight_kg >= ${sqlFilters.minMaxWorkpieceWeightKg})`,
+      );
+    }
+    if (sqlFilters.minSpindleRpm !== undefined) {
+      clauses.push(Prisma.sql`(m.max_spindle_rpm IS NOT NULL AND m.max_spindle_rpm >= ${sqlFilters.minSpindleRpm})`);
+    }
+    if (sqlFilters.minSpindlePowerKw !== undefined) {
+      clauses.push(
+        Prisma.sql`(m.spindle_power_kw IS NOT NULL AND m.spindle_power_kw >= ${sqlFilters.minSpindlePowerKw})`,
+      );
+    }
+    if (sqlFilters.spindleTaper) {
+      clauses.push(Prisma.sql`m.spindle_taper::text = ${sqlFilters.spindleTaper}`);
+    }
+    if (sqlFilters.controllerBrand) {
+      clauses.push(Prisma.sql`m.controller_brand::text = ${sqlFilters.controllerBrand}`);
+    }
+    if (sqlFilters.operationalStatuses && sqlFilters.operationalStatuses.length > 0) {
+      const statuses = [...sqlFilters.operationalStatuses];
+      clauses.push(Prisma.sql`m.operational_status::text = ANY(${statuses}::text[])`);
     }
   }
 

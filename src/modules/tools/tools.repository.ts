@@ -1,4 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.js';
+import { resolveDayRangeInTimeZoneToUtc } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import {
   DEFAULT_LOW_LIFE_HOURS_THRESHOLD,
   type ListToolHistoryQuery,
@@ -413,13 +415,16 @@ export async function listToolHistoryInTx(
   query: ListToolHistoryQuery,
   forcedEventTypes?: readonly ToolHistoryEventType[],
 ): Promise<{ items: ToolHistoryDto[]; totalItems: number }> {
-  const eventDateFilter: Prisma.DateTimeFilter = {};
-  if (query.fromDate !== undefined) {
-    eventDateFilter.gte = new Date(`${query.fromDate}T00:00:00.000Z`);
-  }
-  if (query.toDate !== undefined) {
-    eventDateFilter.lte = new Date(`${query.toDate}T23:59:59.999Z`);
-  }
+  const companyTimeZone = await getCompanyTimeZoneInTx(tx, companyId);
+  const resolvedRange = resolveDayRangeInTimeZoneToUtc(
+    query.fromDate,
+    query.toDate,
+    companyTimeZone,
+  );
+  const eventDateFilter: Prisma.DateTimeFilter = {
+    ...(resolvedRange.gte !== undefined ? { gte: resolvedRange.gte } : {}),
+    ...(resolvedRange.lte !== undefined ? { lte: resolvedRange.lte } : {}),
+  };
 
   let eventTypeCondition: Prisma.ToolHistoryWhereInput = {};
   if (forcedEventTypes && forcedEventTypes.length > 0) {

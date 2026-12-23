@@ -15,6 +15,7 @@ import {
   buildMachinesOrderBySql,
 } from './machine-filters.sql.js';
 import type {
+  MachineEligibilitySqlFilters,
   MachineFilterConfig,
   MachineFilterSetDto,
   MachineFilterWarning,
@@ -213,6 +214,7 @@ export async function filterMachinesInTx(
     search?: string | undefined;
     filterConfig?: MachineFilterConfig | undefined;
     definitions: readonly MachineAttributeDefinitionDto[];
+    sqlFilters?: MachineEligibilitySqlFilters | undefined;
   },
 ): Promise<{ items: MachineListItemDto[]; totalItems: number }> {
   const whereSql = buildMachinesFilterWhereSql({
@@ -221,6 +223,7 @@ export async function filterMachinesInTx(
     search: params.search,
     filterConfig: params.filterConfig,
     definitions: params.definitions,
+    sqlFilters: params.sqlFilters,
   });
   const orderBySql = buildMachinesOrderBySql(params.sortBy, params.sortOrder);
   const offset = (params.page - 1) * params.limit;

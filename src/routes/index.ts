@@ -11,6 +11,7 @@ import productionPlansRouter from '../modules/production-plans/production-plans.
 import qcRouter from '../modules/qc/qc.routes.js';
 import sessionsRouter from '../modules/sessions/sessions.routes.js';
 import shiftsRouter from '../modules/shifts/shifts.routes.js';
+import shopFloorRouter from '../modules/shop-floor/shop-floor.routes.js';
 import toolsRouter from '../modules/tools/tools.routes.js';
 import usersRouter from '../modules/users/users.routes.js';
 import workOrdersRouter from '../modules/work-orders/work-orders.routes.js';
@@ -40,6 +41,7 @@ router.use('/production-plans', productionPlansRouter);
 router.use('/qc', qcRouter);
 router.use('/sessions', sessionsRouter);
 router.use('/shifts', shiftsRouter);
+router.use('/shop-floor', shopFloorRouter);
 router.use('/tools', toolsRouter);
 router.use('/users', usersRouter);
 router.use('/work-orders', workOrdersRouter);

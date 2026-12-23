@@ -163,6 +163,7 @@ export interface AssignedMachineSummaryDto {
   machineCode: string;
   machineName: string;
   machineSubtype: MachineSubType | null;
+  shopFloorBay: string | null;
   operationalStatus: MachineOperationalStatus;
   axesConfiguration: MachineAxesConfiguration | null;
   xTravelMm: number | null;
@@ -395,11 +396,29 @@ export interface PlanValidationResultDto {
   warnings: PlanValidationIssue[];
 }
 
+export const MATERIAL_MATCH_STATUSES = [
+  'MATCH',
+  'PARTIAL_MATCH',
+  'MISMATCH',
+  'INSUFFICIENT_SPECS',
+] as const;
+export type MaterialMatchStatus = (typeof MATERIAL_MATCH_STATUSES)[number];
+
+export interface MaterialCompatibilityCountsDto {
+  matchCount: number;
+  partialMatchCount: number;
+  mismatchCount: number;
+  insufficientSpecsCount: number;
+}
+
 export interface EligibleMachineEvaluationDto {
   machineId: string;
   machineCode: string;
   machineName: string;
   machineSubtype: MachineSubType | null;
+  manufacturer: string | null;
+  model: string | null;
+  shopFloorBay: string | null;
   operationalStatus: MachineOperationalStatus;
   axesConfiguration: MachineAxesConfiguration | null;
   xTravelMm: number | null;
@@ -417,10 +436,16 @@ export interface EligibleMachineEvaluationDto {
   controllerModel: string | null;
   hourlyRate: string | null;
   eligible: boolean;
+  matchesPreferences: boolean;
   requiresMaintenanceAcknowledgement: boolean;
   rotatedOrientationMatched: boolean;
   failedReasons: string[];
+  preferenceMismatches: string[];
   warnings: string[];
+  materialMatchStatus: MaterialMatchStatus | null;
+  materialMatchedReasons: string[];
+  materialMismatchedReasons: string[];
+  materialMissingSpecs: string[];
 }
 
 export interface EligibleMachinesResultDto {
@@ -433,9 +458,18 @@ export interface EligibleMachinesResultDto {
     clearanceYMm: number;
     clearanceZMm: number;
     materialGroup: Iso513MaterialGroup | null;
+    materialMatchMode: 'FILTER' | 'ANNOTATE' | null;
     surfaceFinishRequirement: SurfaceFinishRequirement | null;
   };
   items: EligibleMachineEvaluationDto[];
+  counts: {
+    totalMatching: number;
+    eligibleCount: number;
+    ineligibleCount: number;
+    maintenanceCount: number;
+    preferenceMatchCount: number;
+  };
+  materialCounts: MaterialCompatibilityCountsDto | null;
   pagination: {
     page: number;
     limit: number;

@@ -1,4 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.js';
+import { resolveDayRangeInTimeZoneToUtc } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import type {
   ListMachinesQuery,
   ListMaintenanceQuery,
@@ -549,13 +551,16 @@ export async function listMaintenanceInTx(
   machineId: string,
   query: ListMaintenanceQuery,
 ): Promise<{ items: MachineMaintenanceDto[]; totalItems: number }> {
-  const reportedAtFilter: Prisma.DateTimeFilter = {};
-  if (query.fromDate !== undefined) {
-    reportedAtFilter.gte = new Date(`${query.fromDate}T00:00:00.000Z`);
-  }
-  if (query.toDate !== undefined) {
-    reportedAtFilter.lte = new Date(`${query.toDate}T23:59:59.999Z`);
-  }
+  const companyTimeZone = await getCompanyTimeZoneInTx(tx, companyId);
+  const resolvedRange = resolveDayRangeInTimeZoneToUtc(
+    query.fromDate,
+    query.toDate,
+    companyTimeZone,
+  );
+  const reportedAtFilter: Prisma.DateTimeFilter = {
+    ...(resolvedRange.gte !== undefined ? { gte: resolvedRange.gte } : {}),
+    ...(resolvedRange.lte !== undefined ? { lte: resolvedRange.lte } : {}),
+  };
 
   const where: Prisma.MachineMaintenanceWhereInput = {
     companyId,

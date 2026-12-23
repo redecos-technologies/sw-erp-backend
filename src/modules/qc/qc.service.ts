@@ -3,6 +3,8 @@ import { getRequiredTenantContext } from '../../infrastructure/context/request-c
 import { isUniqueConstraintError } from '../../infrastructure/prisma/prisma-errors.js';
 import { withTenantTransaction } from '../../infrastructure/prisma/tenant-transaction.js';
 import { USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
+import { getDateKeyInTimeZone } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import {
   BadRequestError,
   ConflictError,
@@ -166,9 +168,10 @@ export async function createQcSubmission(
       `;
       const startSeq = (maxSeqRows[0]?.max_seq ?? 0) + 1;
 
-      const submissionDate = input.submissionDate
-        ? new Date(`${input.submissionDate}T00:00:00.000Z`)
-        : undefined;
+      const companyTimeZone = await getCompanyTimeZoneInTx(tx, actor.companyId);
+      const effectiveSubmissionDate =
+        input.submissionDate ?? getDateKeyInTimeZone(companyTimeZone);
+      const submissionDate = new Date(`${effectiveSubmissionDate}T00:00:00.000Z`);
 
       const submission = await tx.qcSubmission.create({
         data: {
@@ -176,7 +179,7 @@ export async function createQcSubmission(
           workOrderId: input.workOrderId,
           workOrderPartId: input.workOrderPartId,
           submittedQuantity: input.submittedQuantity,
-          ...(submissionDate ? { submissionDate } : {}),
+          submissionDate,
           notes: input.notes ?? null,
           createdById: actor.userId,
           updatedById: actor.userId,

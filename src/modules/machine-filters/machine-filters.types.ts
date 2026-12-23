@@ -6,6 +6,10 @@ import {
   MACHINE_OPERATIONAL_STATUSES,
   MACHINE_SPINDLE_TAPERS,
   MACHINE_SUBTYPES,
+  type MachineControllerBrand,
+  type MachineOperationalStatus,
+  type MachineSpindleTaper,
+  type MachineSubType,
 } from '../machines/machines.types.js';
 
 export const MACHINE_FILTER_SOURCES = ['STANDARD', 'CUSTOM'] as const;
@@ -81,6 +85,7 @@ export const STANDARD_MACHINE_FILTER_FIELDS: readonly StandardMachineFilterField
   },
   { field: 'manufacturer', label: 'Manufacturer', dataType: 'TEXT', sqlColumn: 'm.manufacturer' },
   { field: 'model', label: 'Model', dataType: 'TEXT', sqlColumn: 'm.model' },
+  { field: 'shopFloorBay', label: 'Shop-Floor Bay', dataType: 'TEXT', sqlColumn: 'm.shop_floor_bay' },
   {
     field: 'operationalStatus',
     label: 'Operational Status',
@@ -234,4 +239,22 @@ export interface MachineFilterSetDto {
   updatedById: string | null;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface MachineEligibilitySqlFilters {
+  manufacturer?: string | undefined;
+  model?: string | undefined;
+  shopFloorBay?: string | undefined;
+  preferredSubtype?: MachineSubType | undefined;
+  minXTravelMm?: number | undefined;
+  minYTravelMm?: number | undefined;
+  minZTravelMm?: number | undefined;
+  minTableLengthMm?: number | undefined;
+  minTableWidthMm?: number | undefined;
+  minMaxWorkpieceWeightKg?: number | undefined;
+  minSpindleRpm?: number | undefined;
+  minSpindlePowerKw?: number | undefined;
+  spindleTaper?: MachineSpindleTaper | undefined;
+  controllerBrand?: MachineControllerBrand | undefined;
+  operationalStatuses?: readonly MachineOperationalStatus[] | undefined;
 }

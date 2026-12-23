@@ -110,6 +110,8 @@ export interface ShiftTimelineSegmentDto {
   isUnscheduled: boolean;
   sourceScheduleDate: string | null;
   isOverride: boolean;
+  startAtUtc?: string;
+  endAtUtc?: string;
 }
 
 export interface ShiftTimelineLegendItemDto {
@@ -124,6 +126,7 @@ export interface ShiftTimelineLegendItemDto {
 
 export interface ShiftTimelineResponseDto {
   date: string;
+  companyTimezone: string;
   hasScheduledShifts: boolean;
   shifts: ShiftScheduleDto[];
   segments: ShiftTimelineSegmentDto[];

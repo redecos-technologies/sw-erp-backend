@@ -1,4 +1,6 @@
 import { Prisma } from '../../generated/prisma/client.js';
+import { getDateKeyInTimeZone } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import type {
   MachineAxesConfiguration,
   MachineControllerBrand,
@@ -86,6 +88,7 @@ const assignedMachineSelect = {
   machineCode: true,
   machineName: true,
   machineSubtype: true,
+  shopFloorBay: true,
   operationalStatus: true,
   axesConfiguration: true,
   xTravelMm: true,
@@ -197,7 +200,7 @@ const operationSelect = {
   },
 } satisfies Prisma.ProductionOperationSelect;
 
-const revisionSummarySelect = {
+export const revisionSummarySelect = {
   id: true,
   companyId: true,
   productionPlanId: true,
@@ -230,7 +233,7 @@ const revisionSummarySelect = {
   },
 } satisfies Prisma.ProductionPlanRevisionSelect;
 
-const revisionDetailSelect = {
+export const revisionDetailSelect = {
   ...revisionSummarySelect,
   operations: {
     where: { archivedAt: null },
@@ -239,7 +242,7 @@ const revisionDetailSelect = {
   },
 } satisfies Prisma.ProductionPlanRevisionSelect;
 
-const batchSelect = {
+export const batchSelect = {
   id: true,
   companyId: true,
   batchNumber: true,
@@ -262,7 +265,7 @@ const batchSelect = {
   updatedAt: true,
 } satisfies Prisma.ProductionBatchSelect;
 
-const auditEventSelect = {
+export const auditEventSelect = {
   id: true,
   productionPlanId: true,
   planRevisionId: true,
@@ -406,6 +409,7 @@ function serializeAssignedMachine(row: RawAssignedMachine): AssignedMachineSumma
     machineCode: row.machineCode,
     machineName: row.machineName,
     machineSubtype: (row.machineSubtype as MachineSubType | null) ?? null,
+    shopFloorBay: row.shopFloorBay,
     operationalStatus: row.operationalStatus as MachineOperationalStatus,
     axesConfiguration: (row.axesConfiguration as MachineAxesConfiguration | null) ?? null,
     xTravelMm: row.xTravelMm,
@@ -519,7 +523,7 @@ export function serializeOperation(row: RawOperation): ProductionOperationDto {
   };
 }
 
-function serializeRevisionSummary(
+export function serializeRevisionSummary(
   row: RawRevisionSummary,
   uom: WorkOrderUnitOfMeasure,
 ): PlanRevisionSummaryDto {
@@ -599,7 +603,7 @@ export function serializeBatch(
   };
 }
 
-function serializeAuditEvent(row: RawAuditEvent): ProductionPlanAuditEventDto {
+export function serializeAuditEvent(row: RawAuditEvent): ProductionPlanAuditEventDto {
   return {
     id: row.id,
     productionPlanId: row.productionPlanId,
@@ -1069,7 +1073,8 @@ export async function listPlanningQueueInTx(
     },
   });
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const companyTimeZone = await getCompanyTimeZoneInTx(tx, companyId);
+  const todayStr = getDateKeyInTimeZone(companyTimeZone);
 
   const mapped: PlanningQueueItemDto[] = rows
     .map((row) => {
@@ -1173,7 +1178,8 @@ export async function getPlanningSummaryInTx(
     },
   });
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const companyTimeZone = await getCompanyTimeZoneInTx(tx, companyId);
+  const todayStr = getDateKeyInTimeZone(companyTimeZone);
   const summary: PlanningSummaryDto = {
     totalActiveReleasedParts: rows.length,
     awaitingPlanningCount: 0,

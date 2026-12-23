@@ -8,6 +8,8 @@ export const userPublicSelect = {
   email: true,
   username: true,
   fullName: true,
+  timezone: true,
+  timeFormat: true,
   isActive: true,
   lastLoginAt: true,
   createdAt: true,
@@ -82,6 +84,7 @@ export async function createUserInCompany(
     username: string | null;
     passwordHash: string;
     fullName: string;
+    timezone?: string | null;
   },
 ): Promise<UserPublicRecord> {
   return tx.user.create({

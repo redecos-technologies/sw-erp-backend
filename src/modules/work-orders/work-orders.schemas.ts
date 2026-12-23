@@ -158,24 +158,29 @@ export const createWorkOrderBodySchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const effectiveOrderDate = data.orderDate ?? new Date().toISOString().slice(0, 10);
-    if (data.dueDate && data.dueDate < effectiveOrderDate) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['dueDate'],
-        message: 'dueDate cannot precede orderDate',
-      });
+    if (data.orderDate) {
+      if (data.dueDate && data.dueDate < data.orderDate) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['dueDate'],
+          message: 'dueDate cannot precede orderDate',
+        });
+      }
+      if (data.parts && data.parts.length > 0) {
+        data.parts.forEach((part, index) => {
+          if (part.dueDate < data.orderDate!) {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['parts', index, 'dueDate'],
+              message: 'Part dueDate cannot precede orderDate',
+            });
+          }
+        });
+      }
     }
     if (data.parts && data.parts.length > 0) {
       const seen = new Set<number>();
       data.parts.forEach((part, index) => {
-        if (part.dueDate < effectiveOrderDate) {
-          ctx.addIssue({
-            code: 'custom',
-            path: ['parts', index, 'dueDate'],
-            message: 'Part dueDate cannot precede orderDate',
-          });
-        }
         if (part.positionNumber !== undefined) {
           if (seen.has(part.positionNumber)) {
             ctx.addIssue({

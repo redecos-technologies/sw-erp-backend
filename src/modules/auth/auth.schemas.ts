@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ianaTimeZoneSchema } from '../../shared/utils/datetime.js';
 
 export const registerCompanyBodySchema = z.object({
   companyName: z.string().trim().min(2).max(150),
@@ -15,6 +16,7 @@ export const registerCompanyBodySchema = z.object({
   address: z.string().trim().min(1).max(300).optional(),
   phone: z.string().trim().min(5).max(30).optional(),
   companyEmail: z.string().trim().toLowerCase().email().optional(),
+  timezone: ianaTimeZoneSchema.optional(),
   fullName: z.string().trim().min(2).max(120),
   email: z.string().trim().toLowerCase().email(),
   password: z.string().min(8).max(128),

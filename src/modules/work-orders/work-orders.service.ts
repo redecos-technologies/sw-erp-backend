@@ -4,6 +4,8 @@ import { getRequiredTenantContext } from '../../infrastructure/context/request-c
 import { isUniqueConstraintError } from '../../infrastructure/prisma/prisma-errors.js';
 import { withTenantTransaction } from '../../infrastructure/prisma/tenant-transaction.js';
 import { USER_ROLES, type UserRoleId } from '../../shared/constants/roles.js';
+import { getDateKeyInTimeZone } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import {
   BadRequestError,
   ConflictError,
@@ -155,25 +157,37 @@ export async function createWorkOrder(input: CreateWorkOrderInput): Promise<Work
   const actor = getRequiredTenantContext();
   assertWorkOrderWriteRole(actor.roleId);
 
-  const effectiveOrderDateStr = input.orderDate ?? new Date().toISOString().slice(0, 10);
-  if (input.dueDate && input.dueDate < effectiveOrderDateStr) {
-    throw new BadRequestError('dueDate cannot precede orderDate.');
-  }
-
   const normalizedParts = input.parts ? resolveInitialPartPositions(input.parts) : [];
-  const invalidInitialParts = normalizedParts.filter((part) => part.dueDate < effectiveOrderDateStr);
-  if (invalidInitialParts.length > 0) {
-    const details = invalidInitialParts
-      .map((part) => `#${part.positionNumber} ${part.partNumber} (due ${part.dueDate})`)
-      .join(', ');
-    throw new BadRequestError(
-      `Part dueDate cannot precede orderDate (${effectiveOrderDateStr}) for: ${details}`,
-      { conflictingParts: invalidInitialParts.map((p) => ({ positionNumber: p.positionNumber, partNumber: p.partNumber, dueDate: p.dueDate })) },
-    );
-  }
 
   try {
     const created = await withTenantTransaction(async (tx) => {
+      const companyTimeZone = await getCompanyTimeZoneInTx(tx, actor.companyId);
+      const effectiveOrderDateStr =
+        input.orderDate ?? getDateKeyInTimeZone(companyTimeZone);
+
+      if (input.dueDate && input.dueDate < effectiveOrderDateStr) {
+        throw new BadRequestError('dueDate cannot precede orderDate.');
+      }
+
+      const invalidInitialParts = normalizedParts.filter(
+        (part) => part.dueDate < effectiveOrderDateStr,
+      );
+      if (invalidInitialParts.length > 0) {
+        const details = invalidInitialParts
+          .map((part) => `#${part.positionNumber} ${part.partNumber} (due ${part.dueDate})`)
+          .join(', ');
+        throw new BadRequestError(
+          `Part dueDate cannot precede orderDate (${effectiveOrderDateStr}) for: ${details}`,
+          {
+            conflictingParts: invalidInitialParts.map((p) => ({
+              positionNumber: p.positionNumber,
+              partNumber: p.partNumber,
+              dueDate: p.dueDate,
+            })),
+          },
+        );
+      }
+
       const customer = await findCustomerForWorkOrderInTx(tx, actor.companyId, input.customerId);
       if (!customer) {
         throw new NotFoundError('Customer not found.');

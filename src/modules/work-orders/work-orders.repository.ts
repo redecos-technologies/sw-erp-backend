@@ -1,4 +1,6 @@
 import type { Prisma } from '../../generated/prisma/client.js';
+import { getDateKeyInTimeZone } from '../../shared/utils/datetime.js';
+import { getCompanyTimeZoneInTx } from '../companies/companies.repository.js';
 import type { ListWorkOrderPartsQuery, ListWorkOrdersQuery } from './work-orders.schemas.js';
 import {
   INTEGER_UOMS,
@@ -405,7 +407,8 @@ export async function getWorkOrderSummaryInTx(
   tx: Prisma.TransactionClient,
   companyId: string,
 ): Promise<WorkOrderSummaryDto> {
-  const todayUtc = new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`);
+  const companyTimeZone = await getCompanyTimeZoneInTx(tx, companyId);
+  const todayUtc = new Date(`${getDateKeyInTimeZone(companyTimeZone)}T00:00:00.000Z`);
 
   const [statusGroups, priorityGroups, overdueCount] = await Promise.all([
     tx.workOrder.groupBy({

@@ -1,4 +1,5 @@
 import type { Prisma } from '../../generated/prisma/client.js';
+import { DEFAULT_COMPANY_TIMEZONE } from '../../shared/utils/datetime.js';
 import type { UpdateCompanyInput } from './companies.schemas.js';
 
 export const companySelect = {
@@ -9,12 +10,28 @@ export const companySelect = {
   address: true,
   phone: true,
   email: true,
+  timezone: true,
   isActive: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
 export type CompanyRecord = Prisma.CompanyGetPayload<{ select: typeof companySelect }>;
+
+export async function getCompanyTimeZoneInTx(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+): Promise<string> {
+  const companyDelegate = (tx as { company?: Prisma.TransactionClient['company'] }).company;
+  if (!companyDelegate?.findFirst) {
+    return DEFAULT_COMPANY_TIMEZONE;
+  }
+  const row = await companyDelegate.findFirst({
+    where: { id: companyId },
+    select: { timezone: true },
+  });
+  return row?.timezone ?? DEFAULT_COMPANY_TIMEZONE;
+}
 
 export async function findCompanyById(
   tx: Prisma.TransactionClient,
@@ -39,6 +56,7 @@ export async function updateCompanyById(
       ...(input.address !== undefined ? { address: input.address } : {}),
       ...(input.phone !== undefined ? { phone: input.phone } : {}),
       ...(input.email !== undefined ? { email: input.email } : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone } : {}),
     },
     select: companySelect,
   });
